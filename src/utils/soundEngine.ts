@@ -54,6 +54,13 @@ export function loadUserSettings(): UserSettings {
         typeof parsed.showIncomeChart === 'boolean'
           ? parsed.showIncomeChart
           : DEFAULT_USER_SETTINGS.showIncomeChart,
+      retentionPolicy:
+        parsed.retentionPolicy === 'forever' ||
+        parsed.retentionPolicy === '7y' ||
+        parsed.retentionPolicy === '10y' ||
+        parsed.retentionPolicy === '30y'
+          ? parsed.retentionPolicy
+          : DEFAULT_USER_SETTINGS.retentionPolicy,
     };
     currentSettings = merged;
     return merged;

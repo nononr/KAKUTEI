@@ -157,6 +157,9 @@ export interface BalanceDiagnostics {
   trialBalanceDiff: number;
 }
 
+// 帳簿データの保存期間目安（デフォルトは自動削除せず無期限にそのまま保存）
+export type RetentionPolicy = 'forever' | '7y' | '10y' | '30y';
+
 export interface UserSettings {
   soundEnabled: boolean;
   soundVolume: number; // 0.0 - 1.0 (default: 0.28)
@@ -164,6 +167,7 @@ export interface UserSettings {
   theme: AppTheme;
   language: AppLanguage;
   showIncomeChart: boolean;
+  retentionPolicy: RetentionPolicy;
 }
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
@@ -173,6 +177,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   theme: 'greige',
   language: 'ja',
   showIncomeChart: true,
+  retentionPolicy: 'forever',
 };
 
 export interface ResetBackupSnapshot {

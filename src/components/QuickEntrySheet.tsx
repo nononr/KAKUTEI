@@ -13,6 +13,7 @@ import {
   Layers,
   Percent,
   Trash2,
+  Camera,
 } from 'lucide-react';
 import { ACCOUNT_LIST, JournalEntry } from '../types';
 import { playFeedback } from '../utils/soundEngine';
@@ -48,6 +49,7 @@ interface QuickEntrySheetProps {
   onUpdateEntry?: (updated: JournalEntry) => void;
   onDeleteEntry?: (id: string) => void;
   onTriggerDocUpload: () => void;
+  onTriggerCameraCapture: () => void;
   onDropFile: (file: File) => void;
   isFileLoading: boolean;
   parsedFileName: string | null;
@@ -66,6 +68,7 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
   onUpdateEntry,
   onDeleteEntry,
   onTriggerDocUpload,
+  onTriggerCameraCapture,
   onDropFile,
   isFileLoading,
   parsedFileName,
@@ -428,14 +431,33 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={handleClose}
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-[var(--app-text-muted)] hover:text-[var(--app-text)] hover:bg-[var(--app-surface-muted)] tap-scale cursor-pointer"
-                aria-label={t.cancelBtn}
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {!editingEntry && (
+                  <button
+                    type="button"
+                    disabled={isFileLoading || Boolean(aiQuota?.blockedReason)}
+                    onClick={() => {
+                      playFeedback('tap');
+                      setMode('file');
+                      onTriggerCameraCapture();
+                    }}
+                    className="h-[36px] px-3 rounded-xl bg-[var(--app-surface-subtle)] hover:bg-[var(--app-surface-muted)] border border-[var(--app-border-strong)] text-xs font-bold text-[var(--app-text)] inline-flex items-center gap-1.5 tap-scale cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-[var(--app-accent)] shrink-0" />
+                    <span>
+                      {lang === 'en' ? 'Scan' : lang === 'ko' ? '촬영' : lang === 'zh' ? '拍小票' : 'レシート撮影'}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-[var(--app-text-muted)] hover:text-[var(--app-text)] hover:bg-[var(--app-surface-muted)] tap-scale cursor-pointer"
+                  aria-label={t.cancelBtn}
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             {!editingEntry && (
@@ -445,7 +467,18 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
                     [
                       { id: 'manual', label: t.qeTabManual, icon: Edit3 },
                       { id: 'ai', label: t.qeTabAi, icon: Sparkles },
-                      { id: 'file', label: t.qeTabFile, icon: FileUp },
+                      {
+                        id: 'file',
+                        label:
+                          lang === 'en'
+                            ? 'Camera / File'
+                            : lang === 'ko'
+                              ? '촬영 · 서류'
+                              : lang === 'zh'
+                                ? '拍照 · 凭证'
+                                : '撮影・書類',
+                        icon: Camera,
+                      },
                     ] as const
                   ).map((tab) => {
                     const Icon = tab.icon;
@@ -1021,6 +1054,27 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
                     )}
                   </div>
                 )}
+
+                <button
+                  type="button"
+                  disabled={isFileLoading || Boolean(aiQuota?.blockedReason)}
+                  onClick={() => {
+                    playFeedback('tap');
+                    onTriggerCameraCapture();
+                  }}
+                  className="w-full min-h-[54px] px-4 py-3 rounded-2xl bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-text)] font-bold text-sm sm:text-base flex items-center justify-center gap-2.5 shadow-sm tap-scale cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <Camera className="w-5 h-5 shrink-0" />
+                  <span>
+                    {lang === 'en'
+                      ? 'Take Receipt Photo (AI Auto-Journal)'
+                      : lang === 'ko'
+                        ? '카메라로 영수증 촬영 (AI 자동분개)'
+                        : lang === 'zh'
+                          ? '拍照扫描收据（AI 自动分录）'
+                          : 'カメラでレシート撮影（AI自動仕訳）'}
+                  </span>
+                </button>
 
                 <div
                   onClick={() => {

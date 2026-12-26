@@ -23,8 +23,10 @@ import {
   RotateCcw,
   BarChart3,
   AlertTriangle,
+  Archive,
+  ShieldCheck,
 } from 'lucide-react';
-import { AppTheme, ResetBackupSnapshot, UserSettings } from '../types';
+import { AppTheme, ResetBackupSnapshot, RetentionPolicy, UserSettings } from '../types';
 import { playFeedback } from '../utils/soundEngine';
 import { LANGUAGE_OPTIONS, useI18n } from '../i18n/translations';
 
@@ -45,6 +47,11 @@ interface SettingsSheetProps {
   onOpenAoShiro: () => void;
   onResetDefault: () => void;
   onClearAllEntries: () => void;
+  hasSampleEntries: boolean;
+  onStartBlankFromSample: () => void;
+  oldestEntryYear: number | null;
+  expiredEntriesCount: number;
+  onArchiveExpiredEntries: () => void;
   resetBackup: ResetBackupSnapshot | null;
   onRestoreResetBackup: () => void;
   entriesCount: number;
@@ -81,6 +88,11 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   onOpenAoShiro,
   onResetDefault,
   onClearAllEntries,
+  hasSampleEntries,
+  onStartBlankFromSample,
+  oldestEntryYear,
+  expiredEntriesCount,
+  onArchiveExpiredEntries,
   resetBackup,
   onRestoreResetBackup,
   entriesCount,
@@ -98,6 +110,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   const [confirmClosing, setConfirmClosing] = useState(false);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [confirmResetSample, setConfirmResetSample] = useState(false);
+  const [confirmArchiveExpired, setConfirmArchiveExpired] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -109,6 +122,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       setConfirmClosing(false);
       setConfirmClearAll(false);
       setConfirmResetSample(false);
+      setConfirmArchiveExpired(false);
     }
   }, [isOpen, selectedFiscalYear, availableFiscalYears]);
 
@@ -671,7 +685,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                           setClosingYear(e.target.value);
                           setConfirmClosing(false);
                         }}
-                        className="appearance-none bg-transparent text-[var(--app-text)] text-base sm:text-sm font-semibold font-mono tabular-nums focus:outline-hidden cursor-pointer w-full h-full pl-3 pr-7 desktop-compact"
+                        className="appearance-none bg-transparent text-[var(--app-text)] text-base sm:text-sm font-semibold font-mono tabular-nums focus:outline-hidden cursor-pointer w-full h-full pl-3.5 pr-9 desktop-compact"
                       >
                         {availableFiscalYears.map((y) => (
                           <option key={y} value={y}>
@@ -679,7 +693,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                           </option>
                         ))}
                       </select>
-                      <ChevronDown className="w-4 h-4 text-[var(--app-text-muted)] absolute right-2 pointer-events-none" />
+                      <ChevronDown className="w-4 h-4 text-[var(--app-text-muted)] absolute right-3 pointer-events-none" />
                     </div>
 
                     {!confirmClosing ? (
@@ -772,6 +786,222 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 </div>
               </section>
 
+              {/* セクション7.5: 帳簿データの保存期間（法定7年・最長10年・30年以上も自動削除なし） */}
+              <section className="space-y-3">
+                <h3 className="text-xs font-semibold tracking-wider text-[var(--app-text-muted)] px-1 flex items-center gap-1.5">
+                  <Archive className="w-3.5 h-3.5" />
+                  <span>
+                    {lang === 'en'
+                      ? 'Bookkeeping Data Retention'
+                      : lang === 'ko'
+                        ? '장부 데이터 보관 기간'
+                        : lang === 'zh'
+                          ? '账簿数据保存期限'
+                          : '帳簿データの保存期間（自動削除なし）'}
+                  </span>
+                </h3>
+                <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)] p-3.5 space-y-3">
+                  <div className="flex items-start gap-2.5">
+                    <ShieldCheck className="w-4 h-4 text-[var(--app-sage)] shrink-0 mt-0.5" />
+                    <p className="text-[11px] text-[var(--app-text-secondary)] leading-relaxed">
+                      {lang === 'en'
+                        ? 'KAKUTEI never silently auto-deletes your accounting records. Text entries take minimal storage and can be kept for 30+ years. Statutory retention in Japan is 7 years (up to 10 years for loss carryforwards).'
+                        : lang === 'ko'
+                          ? 'KAKUTEI는 장부 기록을 자동으로 삭제하지 않습니다. 텍스트 분개는 용량이 매우 작아 30년 이상 그대로 보관할 수 있으며, 법정 보관 기간(원칙 7년·최장 10년)을 넘긴 데이터는 백업 후 안전하게 정리할 수 있습니다.'
+                          : lang === 'zh'
+                            ? 'KAKUTEI 绝不会静默自动删除您的账簿记录。文本分录占用空间极小，可安全保存 30 年以上；如需按法定保存期（7年/10年）整理旧数据，可先备份再移至回收站。'
+                            : 'KAKUTEIは大切な帳簿を勝手に自動削除しません。文字データは非常に軽いため30年以上そのまま保存できます（確定申告の法定保存は原則7年・赤字繰越等は最長10年）。'}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        {
+                          id: 'forever' as RetentionPolicy,
+                          title:
+                            lang === 'en'
+                              ? 'Keep Forever'
+                              : lang === 'ko'
+                                ? '무기한 보관'
+                                : lang === 'zh'
+                                  ? '永久保存'
+                                  : 'そのまま保存',
+                          sub:
+                            lang === 'en'
+                              ? 'Recommended · No limit'
+                              : lang === 'ko'
+                                ? '권장 · 자동삭제 없음'
+                                : lang === 'zh'
+                                  ? '推荐 · 不限年限'
+                                  : '推奨・無期限',
+                        },
+                        {
+                          id: '7y' as RetentionPolicy,
+                          title:
+                            lang === 'en'
+                              ? '7 Years Guide'
+                              : lang === 'ko'
+                                ? '7년 기준'
+                                : lang === 'zh'
+                                  ? '7年提示'
+                                  : '7年目安',
+                          sub:
+                            lang === 'en'
+                              ? 'Standard tax law'
+                              : lang === 'ko'
+                                ? '일반 법정 보관'
+                                : lang === 'zh'
+                                  ? '常规法定保存期'
+                                  : '青色・白色の法定原則',
+                        },
+                        {
+                          id: '10y' as RetentionPolicy,
+                          title:
+                            lang === 'en'
+                              ? '10 Years Guide'
+                              : lang === 'ko'
+                                ? '10년 기준'
+                                : lang === 'zh'
+                                  ? '10年提示'
+                                  : '10年目安',
+                          sub:
+                            lang === 'en'
+                              ? 'Loss carryforward'
+                              : lang === 'ko'
+                                ? '적자 이월 등 최장'
+                                : lang === 'zh'
+                                  ? '亏损结转最长要求'
+                                  : '赤字繰越等の最長基準',
+                        },
+                        {
+                          id: '30y' as RetentionPolicy,
+                          title:
+                            lang === 'en'
+                              ? '30 Years Guide'
+                              : lang === 'ko'
+                                ? '30년 기준'
+                                : lang === 'zh'
+                                  ? '30年提示'
+                                  : '30年目安',
+                          sub:
+                            lang === 'en'
+                              ? 'Long-term archive'
+                              : lang === 'ko'
+                                ? '장기 사업 이력'
+                                : lang === 'zh'
+                                  ? '长期经营档案'
+                                  : '長期の事業履歴保存',
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const active = (settings.retentionPolicy || 'forever') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            playFeedback('tap');
+                            setConfirmArchiveExpired(false);
+                            onUpdateSettings({ ...settings, retentionPolicy: opt.id });
+                          }}
+                          className={`min-h-[50px] px-3 py-2 rounded-xl border text-left transition-all tap-scale cursor-pointer ${
+                            active
+                              ? 'border-[var(--app-accent)] bg-[var(--app-surface)] ring-1 ring-[var(--app-accent)]'
+                              : 'border-[var(--app-border)] bg-[var(--app-surface)] hover:bg-[var(--app-surface-muted)]'
+                          }`}
+                        >
+                          <div className="text-xs font-bold text-[var(--app-text)]">{opt.title}</div>
+                          <div className="text-[10px] text-[var(--app-text-muted)] mt-0.5 truncate">{opt.sub}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between text-[11px] text-[var(--app-text-muted)] pt-1 border-t border-[var(--app-border)]">
+                    <span>
+                      {lang === 'en'
+                        ? 'Current records'
+                        : lang === 'ko'
+                          ? '현재 보관 현황'
+                          : lang === 'zh'
+                            ? '当前保存范围'
+                            : '現在の保存状況'}
+                    </span>
+                    <span className="font-mono font-semibold text-[var(--app-text-secondary)] tabular-nums">
+                      {oldestEntryYear
+                        ? `${oldestEntryYear}〜 · ${entriesCount}${lang === 'en' ? ' entries' : '件'}`
+                        : `0${lang === 'en' ? ' entries' : '件'}`}
+                    </span>
+                  </div>
+
+                  {settings.retentionPolicy !== 'forever' && expiredEntriesCount > 0 && (
+                    <div className="rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] p-3 space-y-2">
+                      <div className="text-xs font-semibold text-[var(--app-text)]">
+                        {lang === 'en'
+                          ? `${expiredEntriesCount} entries are older than ${settings.retentionPolicy.replace('y', '')} years.`
+                          : lang === 'ko'
+                            ? `보관 기준(${settings.retentionPolicy.replace('y', '')}년)을 지난 기록이 ${expiredEntriesCount}건 있습니다.`
+                            : lang === 'zh'
+                              ? `有 ${expiredEntriesCount} 笔记录已超过 ${settings.retentionPolicy.replace('y', '')} 年保存提示。`
+                              : `目安（${settings.retentionPolicy.replace('y', '')}年）を過ぎた記録が ${expiredEntriesCount}件 あります。`}
+                      </div>
+                      <p className="text-[11px] text-[var(--app-text-muted)] leading-relaxed">
+                        {lang === 'en'
+                          ? 'You can keep them as-is, or download a JSON backup first and move older entries safely to Trash.'
+                          : 'そのまま残しても問題ありません。整理したい場合はJSONバックアップ保存後にゴミ箱へ移動できます。'}
+                      </p>
+                      {!confirmArchiveExpired ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playFeedback('tap');
+                            setConfirmArchiveExpired(true);
+                          }}
+                          className="w-full min-h-[38px] px-3 rounded-lg border border-[var(--app-border-strong)] bg-[var(--app-surface-subtle)] hover:bg-[var(--app-surface-muted)] text-xs font-semibold text-[var(--app-text)] flex items-center justify-center gap-1.5 tap-scale cursor-pointer"
+                        >
+                          <Archive className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {lang === 'en'
+                              ? 'Backup & Move Old Entries to Trash'
+                              : 'JSONバックアップして古い記録を整理'}
+                          </span>
+                        </button>
+                      ) : (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmArchiveExpired(false);
+                              onArchiveExpiredEntries();
+                              onClose();
+                            }}
+                            className="flex-1 min-h-[38px] px-3 rounded-lg bg-[var(--app-accent)] text-[var(--app-accent-text)] text-xs font-bold flex items-center justify-center gap-1.5 tap-scale cursor-pointer whitespace-nowrap"
+                          >
+                            <Archive className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              {lang === 'en'
+                                ? `Backup & Move (${expiredEntriesCount})`
+                                : `バックアップ＋${expiredEntriesCount}件をゴミ箱へ`}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playFeedback('tap');
+                              setConfirmArchiveExpired(false);
+                            }}
+                            className="min-h-[38px] px-3 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-[var(--app-text-secondary)] tap-scale cursor-pointer whitespace-nowrap"
+                          >
+                            {t.cancelBtn}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </section>
+
               {/* セクション8: データ初期化・復元（誤操作防止の2段階確認＋自動バックアップ復元） */}
               <section className="space-y-3">
                 <h3 className="text-xs font-semibold tracking-wider text-[var(--app-text-muted)] px-1 flex items-center gap-1.5">
@@ -788,6 +1018,50 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 </h3>
 
                 <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)] p-3.5 space-y-2.5">
+                  {/* サンプルデータ表示中の整理カード（仕訳帳から設定へ移動） */}
+                  {hasSampleEntries && (
+                    <div className="rounded-xl p-3 border border-[var(--app-border-strong)] bg-[var(--app-surface)] space-y-2">
+                      <div className="text-xs font-bold text-[var(--app-text)]">
+                        {lang === 'en'
+                          ? 'Sample Data Included'
+                          : lang === 'ko'
+                            ? '샘플 데이터가 포함되어 있습니다'
+                            : lang === 'zh'
+                              ? '当前包含示例数据'
+                              : 'サンプルデータが入っています'}
+                      </div>
+                      <p className="text-[11px] text-[var(--app-text-muted)] leading-relaxed">
+                        {lang === 'en'
+                          ? 'Clear sample entries and receipts in one tap when you are ready to start your own bookkeeping from scratch.'
+                          : lang === 'ko'
+                            ? '본격적으로 장부를 시작할 때 샘플 분개와 영수증을 한 번에 비우고 빈 상태로 시작할 수 있습니다.'
+                            : lang === 'zh'
+                              ? '准备正式记账时，可一键清除示例分录和凭证，从空白账簿开始。'
+                              : 'ご自身の帳簿を始める際は、サンプル仕訳・サンプル証憑を消して白紙からスタートできます。'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playFeedback('tap');
+                          onStartBlankFromSample();
+                          onClose();
+                        }}
+                        className="w-full min-h-[38px] px-3 rounded-lg bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-text)] text-xs font-bold flex items-center justify-center gap-1.5 tap-scale cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {lang === 'en'
+                            ? 'Clear Sample & Start Blank'
+                            : lang === 'ko'
+                              ? '샘플을 비우고 새로 시작'
+                              : lang === 'zh'
+                                ? '清空示例从空白开始'
+                                : 'サンプルを消して白紙から始める'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+
                   {/* 初期化・リセット前の自動バックアップ復元カード */}
                   {resetBackup && (
                     <div

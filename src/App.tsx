@@ -33,6 +33,9 @@ import {
   X,
   Check,
   CheckSquare,
+  Camera,
+  FoldVertical,
+  UnfoldVertical,
   FileSpreadsheet as ExcelIcon,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
@@ -53,6 +56,7 @@ import { getAccountBadgeTheme, getEntryVisualKind } from './utils/accountStyle';
 import { initAudioUnlock, loadUserSettings, playFeedback, saveUserSettings } from './utils/soundEngine';
 import { apiUrl, aiRequestHeaders, fetchAiQuota, AiQuotaStatus } from './utils/api';
 import { loadStoredDocuments, saveStoredDocuments, prepareDocumentPayload } from './utils/documentStorage';
+import { captureNativeReceiptPhoto, isNativeCameraSupported } from './utils/cameraCapture';
 import { SettingsSheet } from './components/SettingsSheet';
 import { TrashSheet, isTrashExpired } from './components/TrashSheet';
 import { ContactSheet } from './components/ContactSheet';
@@ -64,6 +68,7 @@ import { KakuteiLogo } from './components/KakuteiLogo';
 import { IncomeExpenseChart } from './components/IncomeExpenseChart';
 import { BalanceErrorPanel } from './components/BalanceErrorPanel';
 import { SwipeableMobileRow } from './components/SwipeableMobileRow';
+import { AccountDropdown } from './components/AccountDropdown';
 import { LanguageProvider, useI18n } from './i18n/translations';
 
 export default function App() {
@@ -112,14 +117,6 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
 
   const [storedDocs, setStoredDocs] = useState<StoredDocument[]>(DEFAULT_SAMPLE_DOCS);
   const docsHydratedRef = useRef(false);
-
-  const [sampleBannerDismissed, setSampleBannerDismissed] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('kakutei_sample_banner_dismissed_v1') === '1';
-    } catch {
-      return false;
-    }
-  });
 
   const [aiQuota, setAiQuota] = useState<AiQuotaStatus | null>(null);
 
@@ -188,11 +185,44 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
   const [filterEndDate, setFilterEndDate] = useState('');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [groupByMode, setGroupByMode] = useState<'none' | 'month' | 'year'>('none');
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const filterDrawerRef = useRef<HTMLDivElement>(null);
   const [expandedEntryId, setExpandedEntryId] = useState<string | null>(null);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedEntryIds, setSelectedEntryIds] = useState<Set<string>>(() => new Set());
   const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!showAdvancedFilters) return;
+    const handlePointerDownOutside = (e: MouseEvent | TouchEvent) => {
+      if (filterDrawerRef.current && !filterDrawerRef.current.contains(e.target as Node)) {
+        setShowAdvancedFilters(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowAdvancedFilters(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDownOutside, true);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDownOutside, true);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [showAdvancedFilters]);
+
+  const toggleGroupCollapsed = (groupTitle: string) => {
+    playFeedback('tap');
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupTitle)) {
+        next.delete(groupTitle);
+      } else {
+        next.add(groupTitle);
+      }
+      return next;
+    });
+  };
 
   // General ledger & subsidiary books filter
   const [ledgerAccount, setLedgerAccount] = useState('普通預金');
@@ -205,6 +235,33 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
   const [lastSavedTime, setLastSavedTime] = useState<string>(() =>
     new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
   );
+
+  const hasSampleEntries = React.useMemo(
+    () => activeEntries.some((e) => e.id.startsWith('init-')) || activeDocs.some((d) => d.id === 'doc-sample-1'),
+    [activeEntries, activeDocs]
+  );
+
+  const oldestEntryYear = React.useMemo(() => {
+    let minYear: number | null = null;
+    for (const e of activeEntries) {
+      const y = Number(e.date?.slice(0, 4));
+      if (Number.isFinite(y) && y >= 1900 && (minYear === null || y < minYear)) {
+        minYear = y;
+      }
+    }
+    return minYear;
+  }, [activeEntries]);
+
+  const expiredEntries = React.useMemo(() => {
+    const policy = userSettings.retentionPolicy || 'forever';
+    if (policy === 'forever') return [] as JournalEntry[];
+    const years = policy === '7y' ? 7 : policy === '10y' ? 10 : 30;
+    const cutoffYear = new Date().getFullYear() - years;
+    return activeEntries.filter((e) => {
+      const y = Number(e.date?.slice(0, 4));
+      return Number.isFinite(y) && y <= cutoffYear;
+    });
+  }, [activeEntries, userSettings.retentionPolicy]);
 
   const availableFiscalYears = React.useMemo(() => {
     const yearsSet = new Set<string>([currentYearStr, '2025', '2024']);
@@ -275,6 +332,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const documentFileInputRef = useRef<HTMLInputElement>(null);
+  const cameraFileInputRef = useRef<HTMLInputElement>(null);
 
   const localizeBsTag = (tag?: string): string | undefined => {
     if (!tag) return undefined;
@@ -938,6 +996,23 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
     if (e.target) e.target.value = '';
   };
 
+  const handleTriggerCameraCapture = async () => {
+    playFeedback('tap');
+    if (isNativeCameraSupported()) {
+      const result = await captureNativeReceiptPhoto();
+      if (result.cancelled) return;
+      if (result.error) {
+        showToast(result.error, 'error');
+        return;
+      }
+      if (result.file) {
+        await processUploadedFile(result.file);
+      }
+      return;
+    }
+    cameraFileInputRef.current?.click();
+  };
+
   const handleBatchRegisterEntries = () => {
     if (!parsedFileEntries) return;
     const selectedItems = parsedFileEntries.filter((item) => item.selected && Number(item.debitAmount) > 0);
@@ -1107,6 +1182,33 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
     } catch {
       showToast(lang === 'ja' ? 'バックアップの作成に失敗しました。' : 'Backup failed.', 'error');
     }
+  };
+
+  const handleStartBlankFromSample = () => {
+    handleClearAllEntries();
+    setStoredDocs((prev) => prev.filter((d) => d.id !== 'doc-sample-1'));
+  };
+
+  const handleArchiveExpiredEntries = () => {
+    if (expiredEntries.length === 0) return;
+    triggerJsonBackup();
+    const expiredIdSet = new Set(expiredEntries.map((e) => e.id));
+    const deletedAt = new Date().toISOString();
+    setEntries((prev) => prev.map((e) => (expiredIdSet.has(e.id) ? { ...e, deletedAt } : e)));
+    playFeedback('delete');
+    setUndoToast({
+      id: `archive-${Date.now()}`,
+      kind: 'batch',
+      ids: Array.from(expiredIdSet),
+      label:
+        lang === 'en'
+          ? `Backed up & moved ${expiredEntries.length} old entries to Trash`
+          : lang === 'ko'
+            ? `백업 후 오래된 기록 ${expiredEntries.length}건을 휴지통으로 이동했습니다`
+            : lang === 'zh'
+              ? `已备份并将 ${expiredEntries.length} 笔旧记录移至回收站`
+              : `バックアップ後、古い記録 ${expiredEntries.length}件をゴミ箱へ移動しました`,
+    });
   };
 
   const handleJsonImport = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1817,6 +1919,15 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           accept="image/*,application/pdf,.pdf,.xlsx,.xls,.csv"
           className="hidden"
         />
+        <input
+          type="file"
+          ref={cameraFileInputRef}
+          onChange={handleDocumentUpload}
+          onClick={(e) => { (e.target as HTMLInputElement).value = ''; }}
+          accept="image/*"
+          capture="environment"
+          className="hidden"
+        />
 
         {/* Top Status Toast */}
         <AnimatePresence>
@@ -2071,7 +2182,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                       playFeedback('tap');
                       setSelectedFiscalYear(e.target.value);
                     }}
-                    className="appearance-none bg-transparent text-[var(--app-text)] text-xs sm:text-[13px] font-bold font-mono tabular-nums focus:outline-hidden cursor-pointer w-full h-full pl-8 pr-7 desktop-compact"
+                    className="appearance-none bg-transparent text-[var(--app-text)] text-xs sm:text-[13px] font-bold font-mono tabular-nums focus:outline-hidden cursor-pointer w-full h-full pl-8 pr-9 desktop-compact"
                   >
                     <option value="all">{t.allPeriods}</option>
                     {availableFiscalYears.map((year) => (
@@ -2080,7 +2191,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                       </option>
                     ))}
                   </select>
-                  <ChevronDown className="w-3.5 h-3.5 text-[var(--app-text-muted)] shrink-0 absolute right-2.5 pointer-events-none" />
+                  <ChevronDown className="w-3.5 h-3.5 text-[var(--app-text-muted)] shrink-0 absolute right-3.5 pointer-events-none" />
                 </div>
 
                 <div className="relative h-[38px] sm:h-[42px] flex items-center rounded-xl app-input">
@@ -2091,7 +2202,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                       playFeedback('tap');
                       setSelectedMonth(e.target.value);
                     }}
-                    className="appearance-none bg-transparent text-[var(--app-text)] text-xs sm:text-[13px] font-bold font-mono tabular-nums focus:outline-hidden cursor-pointer w-full h-full pl-3.5 pr-7 desktop-compact"
+                    className="appearance-none bg-transparent text-[var(--app-text)] text-xs sm:text-[13px] font-bold font-mono tabular-nums focus:outline-hidden cursor-pointer w-full h-full pl-3.5 pr-9 desktop-compact"
                   >
                     <option value="all">{t.fullYearOption}</option>
                     {['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'].map((m) => (
@@ -2100,7 +2211,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                       </option>
                     ))}
                   </select>
-                  <ChevronDown className="w-3.5 h-3.5 text-[var(--app-text-muted)] shrink-0 absolute right-2.5 pointer-events-none" />
+                  <ChevronDown className="w-3.5 h-3.5 text-[var(--app-text-muted)] shrink-0 absolute right-3.5 pointer-events-none" />
                 </div>
               </div>
             </div>
@@ -2177,80 +2288,6 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                 transition={{ duration: 0.2 }}
                 className="flex flex-col gap-3 sm:gap-4"
               >
-                {/* Sample Data Indicator Banner (shown until dismissed or sample entries cleared) */}
-                {!sampleBannerDismissed && activeEntries.some((e) => e.id.startsWith('init-')) && (
-                  <div className="app-card rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border border-[var(--app-border-strong)]">
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <Sparkles className="w-4 h-4 text-[var(--app-accent)] shrink-0 mt-0.5" />
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-[var(--app-text)]">
-                          {lang === 'en'
-                            ? 'Showing sample bookkeeping data'
-                            : lang === 'ko'
-                              ? '샘플 장부 데이터를 표시 중입니다'
-                              : lang === 'zh'
-                                ? '当前正在显示示例记账数据'
-                                : 'サンプルデータを表示中です'}
-                        </p>
-                        <p className="text-[11px] text-[var(--app-text-muted)] leading-snug">
-                          {lang === 'en'
-                            ? 'Try out the ledger or clear the samples anytime to start your own books.'
-                            : lang === 'ko'
-                              ? '기능을 체험해 보거나, 원할 때 샘플을 비우고 내 장부를 시작할 수 있습니다.'
-                              : lang === 'zh'
-                                ? '您可以先试用各项功能，或随时清空示例从空白账簿开始。'
-                                : '動作を試したあと、いつでも白紙の帳簿から自分の記帳を始められます。'}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleClearAllEntries();
-                          setStoredDocs((prev) => prev.filter((d) => d.id !== 'doc-sample-1'));
-                          setSampleBannerDismissed(true);
-                          try {
-                            localStorage.setItem('kakutei_sample_banner_dismissed_v1', '1');
-                          } catch {
-                            // ignore
-                          }
-                        }}
-                        className="h-[32px] px-3 rounded-lg bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-text)] font-bold text-[11px] whitespace-nowrap tap-scale cursor-pointer"
-                      >
-                        {lang === 'en'
-                          ? 'Start Blank'
-                          : lang === 'ko'
-                            ? '빈 장부로 시작'
-                            : lang === 'zh'
-                              ? '从空白开始'
-                              : '白紙から始める'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playFeedback('tap');
-                          setSampleBannerDismissed(true);
-                          try {
-                            localStorage.setItem('kakutei_sample_banner_dismissed_v1', '1');
-                          } catch {
-                            // ignore
-                          }
-                        }}
-                        className="h-[32px] px-2.5 rounded-lg border border-[var(--app-border-strong)] text-[var(--app-text-secondary)] hover:text-[var(--app-text)] font-semibold text-[11px] whitespace-nowrap tap-scale cursor-pointer"
-                      >
-                        {lang === 'en'
-                          ? 'Keep Trying'
-                          : lang === 'ko'
-                            ? '계속 체험'
-                            : lang === 'zh'
-                              ? '继续试用'
-                              : 'このまま試す'}
-                      </button>
-                    </div>
-                  </div>
-                )}
-
                 {/* Toggleable Income & Expense Cashflow Chart */}
                 <AnimatePresence initial={false}>
                   {userSettings.showIncomeChart && (
@@ -2264,8 +2301,8 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                   )}
                 </AnimatePresence>
 
-                {/* Compact Search Bar + Collapsible Filter Drawer */}
-                <div className="app-card rounded-2xl p-2.5 sm:p-3.5 flex flex-col gap-3">
+                {/* Compact Search Bar + Collapsible Filter Drawer (closes on outside click) */}
+                <div ref={filterDrawerRef} className="app-card rounded-2xl p-2.5 sm:p-3.5 flex flex-col gap-3">
                   <div className="flex items-center gap-2">
                     <div className="relative flex-1 min-w-0">
                       <Search className="w-3.5 h-3.5 text-[var(--app-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -2313,18 +2350,21 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                         <div className="pt-3 border-t border-[var(--app-border)] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
                           <div className="space-y-1">
                             <label className="block text-[11px] font-medium text-[var(--app-text-muted)]">{t.filterAccount}</label>
-                            <select
-                              value={filterAccount}
-                              onChange={(e) => setFilterAccount(e.target.value)}
-                              className="w-full h-[38px] px-2.5 rounded-xl app-input text-xs font-medium desktop-compact"
-                            >
-                              <option value="all">{t.allAccounts}</option>
-                              {ACCOUNT_LIST.map((acc) => (
-                                <option key={acc.name} value={acc.name}>
-                                  {accountName(acc.name)}
-                                </option>
-                              ))}
-                            </select>
+                            <div className="relative">
+                              <select
+                                value={filterAccount}
+                                onChange={(e) => setFilterAccount(e.target.value)}
+                                className="appearance-none w-full h-[38px] pl-3 pr-9 rounded-xl app-input text-xs font-medium desktop-compact cursor-pointer"
+                              >
+                                <option value="all">{t.allAccounts}</option>
+                                {ACCOUNT_LIST.map((acc) => (
+                                  <option key={acc.name} value={acc.name}>
+                                    {accountName(acc.name)}
+                                  </option>
+                                ))}
+                              </select>
+                              <ChevronDown className="w-3.5 h-3.5 text-[var(--app-text-muted)] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            </div>
                           </div>
 
                           <div className="space-y-1">
@@ -2349,27 +2389,36 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
 
                           <div className="space-y-1">
                             <label className="block text-[11px] font-medium text-[var(--app-text-muted)]">{t.sortLabel}</label>
-                            <select
-                              value={sortOrder}
-                              onChange={(e) => setSortOrder(e.target.value as 'asc' | 'desc')}
-                              className="w-full h-[38px] px-2.5 rounded-xl app-input text-xs font-medium desktop-compact"
-                            >
-                              <option value="desc">{t.sortDesc}</option>
-                              <option value="asc">{t.sortAsc}</option>
-                            </select>
+                            <div className="relative">
+                              <select
+                                value={sortOrder}
+                                onChange={(e) => setSortOrder(e.target.value as 'asc' | 'desc')}
+                                className="appearance-none w-full h-[38px] pl-3 pr-9 rounded-xl app-input text-xs font-medium desktop-compact cursor-pointer"
+                              >
+                                <option value="desc">{t.sortDesc}</option>
+                                <option value="asc">{t.sortAsc}</option>
+                              </select>
+                              <ChevronDown className="w-3.5 h-3.5 text-[var(--app-text-muted)] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            </div>
                           </div>
 
                           <div className="space-y-1">
                             <label className="block text-[11px] font-medium text-[var(--app-text-muted)]">{t.groupLabel}</label>
-                            <select
-                              value={groupByMode}
-                              onChange={(e) => setGroupByMode(e.target.value as 'none' | 'month' | 'year')}
-                              className="w-full h-[38px] px-2.5 rounded-xl app-input text-xs font-medium desktop-compact"
-                            >
-                              <option value="none">{t.groupNone}</option>
-                              <option value="month">{t.groupMonth}</option>
-                              <option value="year">{t.groupYear}</option>
-                            </select>
+                            <div className="relative">
+                              <select
+                                value={groupByMode}
+                                onChange={(e) => {
+                                  setGroupByMode(e.target.value as 'none' | 'month' | 'year');
+                                  setCollapsedGroups(new Set());
+                                }}
+                                className="appearance-none w-full h-[38px] pl-3 pr-9 rounded-xl app-input text-xs font-medium desktop-compact cursor-pointer"
+                              >
+                                <option value="none">{t.groupNone}</option>
+                                <option value="month">{t.groupMonth}</option>
+                                <option value="year">{t.groupYear}</option>
+                              </select>
+                              <ChevronDown className="w-3.5 h-3.5 text-[var(--app-text-muted)] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            </div>
                           </div>
                         </div>
 
@@ -2383,6 +2432,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                               setFilterEndDate('');
                               setSortOrder('desc');
                               setGroupByMode('none');
+                              setCollapsedGroups(new Set());
                             }}
                             className="min-h-[32px] px-2 text-xs font-semibold text-[var(--app-text-secondary)] hover:text-[var(--app-text)] underline underline-offset-4 cursor-pointer"
                           >
@@ -2394,8 +2444,8 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                   </AnimatePresence>
                 </div>
 
-                {/* Compact Count, Sort & Selection Mode Header */}
-                <div className="flex items-center justify-between gap-2 px-1">
+                {/* Compact Count, Fold, Sort & Selection Mode Header */}
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                   <div className="text-xs text-[var(--app-text-secondary)] whitespace-nowrap">
                     {selectionMode ? (
                       <strong className="font-bold text-[var(--app-text)]">
@@ -2412,7 +2462,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                       </>
                     )}
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 flex-wrap justify-end">
                     {!selectionMode && !userSettings.showIncomeChart && (
                       <button
                         type="button"
@@ -2430,15 +2480,99 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                               ? '그래프 표시'
                               : lang === 'zh'
                                 ? '显示收支图'
-                                : '収支グラフを表示'}
+                                : '収支グラフ'}
                         </span>
                       </button>
                     )}
+
+                    {/* 1-tap Monthly Folding / Collapse All Toggle */}
+                    {!selectionMode && filteredEntries.length > 0 && (
+                      groupByMode === 'none' ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playFeedback('tap');
+                            setGroupByMode('month');
+                            setCollapsedGroups(new Set());
+                          }}
+                          className="h-[28px] px-2.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[11px] font-semibold text-[var(--app-text-secondary)] hover:text-[var(--app-text)] hover:bg-[var(--app-surface-subtle)] inline-flex items-center gap-1 whitespace-nowrap tap-scale cursor-pointer"
+                        >
+                          <FoldVertical className="w-3 h-3 shrink-0" />
+                          <span>
+                            {lang === 'en'
+                              ? 'Group & Fold'
+                              : lang === 'ko'
+                                ? '월별 접기'
+                                : lang === 'zh'
+                                  ? '按月折叠'
+                                  : '月別折畳'}
+                          </span>
+                        </button>
+                      ) : (
+                        <>
+                          {groupedEntries && groupedEntries.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playFeedback('tap');
+                                const allCollapsed = groupedEntries.every((g) => collapsedGroups.has(g.groupTitle));
+                                if (allCollapsed) {
+                                  setCollapsedGroups(new Set());
+                                } else {
+                                  setCollapsedGroups(new Set(groupedEntries.map((g) => g.groupTitle)));
+                                }
+                              }}
+                              className="h-[28px] px-2.5 rounded-lg border border-[var(--app-accent)] bg-[var(--app-accent)] text-[var(--app-accent-text)] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap tap-scale cursor-pointer"
+                            >
+                              {groupedEntries.every((g) => collapsedGroups.has(g.groupTitle)) ? (
+                                <>
+                                  <UnfoldVertical className="w-3 h-3 shrink-0" />
+                                  <span>
+                                    {lang === 'en'
+                                      ? 'Expand All'
+                                      : lang === 'ko'
+                                        ? '모두 펼치기'
+                                        : lang === 'zh'
+                                          ? '全部展开'
+                                          : 'すべて開く'}
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <FoldVertical className="w-3 h-3 shrink-0" />
+                                  <span>
+                                    {lang === 'en'
+                                      ? 'Collapse All'
+                                      : lang === 'ko'
+                                        ? '모두 접기'
+                                        : lang === 'zh'
+                                          ? '全部折叠'
+                                          : 'すべて折畳'}
+                                  </span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playFeedback('tap');
+                              setGroupByMode('none');
+                              setCollapsedGroups(new Set());
+                            }}
+                            className="h-[28px] px-2 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[11px] font-semibold text-[var(--app-text-muted)] hover:text-[var(--app-text)] whitespace-nowrap tap-scale cursor-pointer"
+                          >
+                            {lang === 'en' ? 'Flat' : lang === 'ko' ? '해제' : lang === 'zh' ? '取消分组' : '一覧に戻す'}
+                          </button>
+                        </>
+                      )
+                    )}
+
                     {!selectionMode && (
                       <button
                         type="button"
                         onClick={() => setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
-                        className="text-[11px] sm:text-xs font-semibold text-[var(--app-text-secondary)] hover:text-[var(--app-text)] whitespace-nowrap cursor-pointer"
+                        className="text-[11px] sm:text-xs font-semibold text-[var(--app-text-secondary)] hover:text-[var(--app-text)] whitespace-nowrap cursor-pointer px-1"
                       >
                         {sortOrder === 'desc' ? t.sortDescInline : t.sortAscInline}
                       </button>
@@ -2541,59 +2675,76 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                     </div>
                   </>
                 ) : (
-                  /* Grouped View */
-                  <div className="space-y-4">
+                  /* Grouped View (Collapsible Month/Year Accordions) */
+                  <div className="space-y-3">
                     {groupedEntries.length === 0 ? (
                       <div className="app-card rounded-2xl p-8 text-center text-xs text-[var(--app-text-muted)]">
                         {t.emptyJournalMobile}
                       </div>
                     ) : (
-                      groupedEntries.map((group) => (
-                        <div key={group.groupTitle} className="space-y-2">
-                          <div className="app-card rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[var(--app-surface-subtle)]">
-                            <div className="flex items-center gap-2">
-                              <Calendar className="w-3.5 h-3.5 text-[var(--app-text-muted)]" />
-                              <span className="font-bold text-xs sm:text-sm font-mono tabular-nums text-[var(--app-text)]">
-                                {group.groupTitle}
-                              </span>
-                              <span className="text-[11px] font-mono tabular-nums text-[var(--app-text-muted)]">
-                                ({group.totalEntries}{t.countUnit})
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-3 text-[11px] font-mono tabular-nums font-bold">
-                              <span style={{ color: 'var(--app-sage)' }}>
-                                {t.groupRevenueSubtotal} ¥{group.totalRevenues.toLocaleString()}
-                              </span>
-                              <span style={{ color: 'var(--app-clay)' }}>
-                                {t.groupExpenseSubtotal} ¥{group.totalExpenses.toLocaleString()}
-                              </span>
-                            </div>
-                          </div>
+                      groupedEntries.map((group) => {
+                        const isCollapsed = collapsedGroups.has(group.groupTitle);
+                        return (
+                          <div key={group.groupTitle} className="space-y-2">
+                            <button
+                              type="button"
+                              aria-expanded={!isCollapsed}
+                              onClick={() => toggleGroupCollapsed(group.groupTitle)}
+                              className="w-full app-card rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[var(--app-surface-subtle)] hover:bg-[var(--app-surface-muted)] transition-colors text-left cursor-pointer tap-scale"
+                            >
+                              <div className="flex items-center gap-2">
+                                <ChevronDown
+                                  className={`w-4 h-4 text-[var(--app-text-muted)] shrink-0 transition-transform duration-200 ${
+                                    isCollapsed ? '-rotate-90' : 'rotate-0'
+                                  }`}
+                                />
+                                <Calendar className="w-3.5 h-3.5 text-[var(--app-text-muted)] shrink-0" />
+                                <span className="font-bold text-xs sm:text-sm font-mono tabular-nums text-[var(--app-text)]">
+                                  {group.groupTitle}
+                                </span>
+                                <span className="text-[11px] font-mono tabular-nums text-[var(--app-text-muted)]">
+                                  ({group.totalEntries}{t.countUnit})
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-3 text-[11px] font-mono tabular-nums font-bold">
+                                <span style={{ color: 'var(--app-sage)' }}>
+                                  {t.groupRevenueSubtotal} ¥{group.totalRevenues.toLocaleString()}
+                                </span>
+                                <span style={{ color: 'var(--app-clay)' }}>
+                                  {t.groupExpenseSubtotal} ¥{group.totalExpenses.toLocaleString()}
+                                </span>
+                              </div>
+                            </button>
 
-                          <div className="sm:hidden app-card rounded-2xl divide-y divide-[var(--app-border)] overflow-hidden">
-                            {group.entries.map((entry) => renderMobileJournalCard(entry))}
-                          </div>
+                            {!isCollapsed && (
+                              <>
+                                <div className="sm:hidden app-card rounded-2xl divide-y divide-[var(--app-border)] overflow-hidden">
+                                  {group.entries.map((entry) => renderMobileJournalCard(entry))}
+                                </div>
 
-                          <div className="hidden sm:block app-card rounded-2xl overflow-hidden">
-                            <table className="w-full text-left border-collapse">
-                              <thead>
-                                <tr className="bg-[var(--app-surface-subtle)] border-b border-[var(--app-border)] text-[var(--app-text-muted)] text-[11px] font-semibold">
-                                  {selectionMode && <th className="py-2.5 pl-4 pr-1 w-9 whitespace-nowrap"></th>}
-                                  <th className="py-2.5 px-4 whitespace-nowrap">{t.thDate}</th>
-                                  <th className="py-2.5 px-2.5 whitespace-nowrap">{t.thDebit}</th>
-                                  <th className="py-2.5 px-1 text-center w-6"></th>
-                                  <th className="py-2.5 px-2.5 whitespace-nowrap">{t.thCredit}</th>
-                                  <th className="py-2.5 px-3 text-right whitespace-nowrap">{t.thAmount}</th>
-                                  <th className="py-2.5 pl-4 pr-3">{t.thDescription}</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-[var(--app-border)]">
-                                {group.entries.map((entry) => renderDesktopJournalRow(entry))}
-                              </tbody>
-                            </table>
+                                <div className="hidden sm:block app-card rounded-2xl overflow-hidden">
+                                  <table className="w-full text-left border-collapse">
+                                    <thead>
+                                      <tr className="bg-[var(--app-surface-subtle)] border-b border-[var(--app-border)] text-[var(--app-text-muted)] text-[11px] font-semibold">
+                                        {selectionMode && <th className="py-2.5 pl-4 pr-1 w-9 whitespace-nowrap"></th>}
+                                        <th className="py-2.5 px-4 whitespace-nowrap">{t.thDate}</th>
+                                        <th className="py-2.5 px-2.5 whitespace-nowrap">{t.thDebit}</th>
+                                        <th className="py-2.5 px-1 text-center w-6"></th>
+                                        <th className="py-2.5 px-2.5 whitespace-nowrap">{t.thCredit}</th>
+                                        <th className="py-2.5 px-3 text-right whitespace-nowrap">{t.thAmount}</th>
+                                        <th className="py-2.5 pl-4 pr-3">{t.thDescription}</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-[var(--app-border)]">
+                                      {group.entries.map((entry) => renderDesktopJournalRow(entry))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </>
+                            )}
                           </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 )}
@@ -3325,22 +3476,17 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                           </p>
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-2.5 shrink-0">
                           <label htmlFor="ledger-acc-select" className="text-[11px] sm:text-xs font-semibold text-[var(--app-text-muted)] whitespace-nowrap">
                             {t.targetAccountLabel}
                           </label>
-                          <select
+                          <AccountDropdown
                             id="ledger-acc-select"
                             value={ledgerAccount}
-                            onChange={(e) => setLedgerAccount(e.target.value)}
-                            className="h-[36px] px-3 rounded-xl app-input text-xs sm:text-sm font-bold desktop-compact"
-                          >
-                            {ACCOUNT_LIST.map((acc) => (
-                              <option key={acc.name} value={acc.name}>
-                                {accountName(acc.name)}
-                              </option>
-                            ))}
-                          </select>
+                            onChange={setLedgerAccount}
+                            ariaLabel={t.targetAccountLabel}
+                            className="min-w-[152px] sm:min-w-[176px]"
+                          />
                         </div>
                       </div>
 
@@ -3446,17 +3592,35 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playFeedback('tap');
-                      documentFileInputRef.current?.click();
-                    }}
-                    className="min-h-[40px] sm:min-h-[44px] px-4 bg-[var(--app-surface)] text-[var(--app-text)] font-bold text-xs sm:text-sm rounded-xl inline-flex items-center justify-center gap-1.5 tap-scale cursor-pointer shrink-0 whitespace-nowrap"
-                  >
-                    <FileUp className="w-4 h-4 shrink-0" />
-                    <span>{t.docsAddBtn}</span>
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={handleTriggerCameraCapture}
+                      className="min-h-[40px] sm:min-h-[44px] px-4 bg-[var(--app-surface)] text-[var(--app-text)] font-bold text-xs sm:text-sm rounded-xl inline-flex items-center justify-center gap-1.5 tap-scale cursor-pointer shrink-0 whitespace-nowrap"
+                    >
+                      <Camera className="w-4 h-4 shrink-0" />
+                      <span>
+                        {lang === 'en'
+                          ? 'Scan Receipt'
+                          : lang === 'ko'
+                            ? '영수증 촬영'
+                            : lang === 'zh'
+                              ? '拍摄票据'
+                              : 'レシート撮影'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playFeedback('tap');
+                        documentFileInputRef.current?.click();
+                      }}
+                      className="min-h-[40px] sm:min-h-[44px] px-3.5 bg-white/15 hover:bg-white/25 text-[var(--app-accent-text)] border border-white/25 font-bold text-xs sm:text-sm rounded-xl inline-flex items-center justify-center gap-1.5 tap-scale cursor-pointer shrink-0 whitespace-nowrap"
+                    >
+                      <FileUp className="w-4 h-4 shrink-0" />
+                      <span>{t.docsAddBtn}</span>
+                    </button>
+                  </div>
                 </div>
 
                 {activeDocs.length === 0 ? (
@@ -3705,6 +3869,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           onRegisterEntry={registerJournalEntry}
           onUpdateEntry={handleUpdateEntry}
           onDeleteEntry={handleDeleteEntry}
+          onTriggerCameraCapture={handleTriggerCameraCapture}
           onTriggerDocUpload={() => documentFileInputRef.current?.click()}
           onDropFile={processUploadedFile}
           isFileLoading={isFileLoading}
@@ -3793,6 +3958,11 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           onOpenAoShiro={() => setShowAoShiroModal(true)}
           onResetDefault={resetToDefault}
           onClearAllEntries={handleClearAllEntries}
+          hasSampleEntries={hasSampleEntries}
+          onStartBlankFromSample={handleStartBlankFromSample}
+          oldestEntryYear={oldestEntryYear}
+          expiredEntriesCount={expiredEntries.length}
+          onArchiveExpiredEntries={handleArchiveExpiredEntries}
           resetBackup={resetBackup}
           onRestoreResetBackup={handleRestoreFromResetBackup}
           entriesCount={activeEntries.length}
