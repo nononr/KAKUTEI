@@ -60,33 +60,49 @@ gcloud run services update kakutei-api \
 
 ## Step 2. Android アプリ（`.aab`）をビルドする
 
-ご自身の PC（Android Studio インストール済み）でリポジトリをクローン／最新化してから実行します。
+### 方法A：GitHub Actions でクラウド自動ビルドする（Android Studio 不要・おすすめ！）
+リポジトリに `.github/workflows/build-android-aab.yml` を追加済みです。API キーは一切 `.aab` に含まれず、自動セキュリティチェックも毎回走ります。
 
-### 2-1. 本番サーバー URL を指定して Web をビルド＆Android へ同期
+#### ① まずはお試しビルド（署名なし・実機テスト用 `.apk` 確認）
+1. GitHub リポジトリ（`nononr/Soloa`）の上部タブ **Actions** を開く
+2. 左メニューの **Build Android AAB (Google Play)** をクリック
+3. 右側の **Run workflow** ボタンを押し、必要なら `api_base_url`（Cloud Run の URL）を入力して **Run workflow** を実行
+4. 約 2〜3 分で完了 → 下部の **Artifacts**（`KAKUTEI-Android-Build-...`）から `.aab` と `.apk` をダウンロードできます！
+
+#### ② Google Play 提出用の「署名付き `.aab`」を作る（初回のみ鍵を1回作成）
+Google Play 提出には自分専用のアップロード署名鍵（`.jks`）が必要です。
+1. PC のターミナル（または Cloud Shell）で鍵を1回だけ生成します（パスワードは安全なメモに保管）：
+```bash
+keytool -genkeypair -v \
+  -keystore kakutei-upload.jks \
+  -keyalg RSA -keysize 2048 -validity 10000 \
+  -alias kakutei
+
+# GitHub Secrets 登録用に 1 行の Base64 文字列へ変換
+base64 -w 0 kakutei-upload.jks
+```
+> ※ macOS の場合は `base64 -i kakutei-upload.jks | tr -d '\n'` を実行してください。
+> ⚠️ `kakutei-upload.jks` 本体は絶対に GitHub にコミットせず、Google Drive やパスワード管理ツールへバックアップしてください。
+
+2. GitHub リポジトリの **Settings → Secrets and variables → Actions → New repository secret** で次の 4 つを登録：
+   - `ANDROID_KEYSTORE_BASE64`：上の `base64` で出た文字列すべて
+   - `ANDROID_KEYSTORE_PASSWORD`：鍵作成時に入力したキーストアパスワード
+   - `ANDROID_KEY_ALIAS`：`kakutei`
+   - `ANDROID_KEY_PASSWORD`：鍵作成時に入力したキーパスワード（同じなら同じ値）
+3. もう一度 **Actions → Build Android AAB (Google Play) → Run workflow** を押すと、Google Play にそのまま提出できる **`KAKUTEI-google-play-signed.aab`** が出力されます！
+   - アップデート時は `Run workflow` 画面の `version_code` を `2`, `3`… と入力するだけでOKです。
+
+---
+
+### 方法B：ご自身の PC（Android Studio）でビルドする場合
 ```bash
 npm install
-
-# Step 1 で発行された Cloud Run の URL を設定して同期
 VITE_API_BASE_URL="https://kakutei-api-xxxxxxxxxx-an.a.run.app" \
 VITE_SUPPORT_EMAIL="あなたのサポート用メールアドレス" \
 npm run cap:sync
-```
-
-### 2-2. Android Studio で署名付き `.aab` を生成する（一番カンタン・安全）
-```bash
 npm run cap:open
 ```
-
-1. Android Studio が開いたら、Gradle の同期が終わるまで待ちます。
-2. 上部メニュー **Build → Generate Signed App Bundle / APK...** を選択。
-3. **Android App Bundle**（`.aab`）を選んで **Next**。
-4. 初回は **Create new...** でアップロード鍵（`.jks` ファイル）を作成します。
-   - ⚠️ **この `.jks` ファイルとパスワードは絶対に紛失しないでください**（Google Drive やパスワード管理ツールに必ずバックアップし、GitHub には絶対にコミットしないこと）。
-5. Build Variant で **release** を選んで **Create** を押すと、以下に `.aab` ファイルが完成します：
-   - `android/app/release/app-release.aab`
-
-> **アップデート時の注意**
-> 新しいバージョンを Google Play に上げるときは、`android/app/build.gradle` の `versionCode` を毎回 `+1`（例：`1` → `2`）して、`versionName`（例：`"1.0.1"`）を更新してから `.aab` を再生成してください。
+Android Studio の **Build → Generate Signed App Bundle / APK... → Android App Bundle** から `android/app/release/app-release.aab` を生成します。
 
 ---
 

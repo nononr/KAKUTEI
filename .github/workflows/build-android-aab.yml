@@ -1,0 +1,162 @@
+name: Build Android AAB (Google Play)
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: 'AIサーバーの本番URL（例: https://kakutei-api-xxxx.run.app ※空欄ならSecrets/VariablesのVITE_API_BASE_URLを使用）'
+        required: false
+        default: ''
+      support_email:
+        description: 'サポート用メールアドレス（任意）'
+        required: false
+        default: ''
+      version_code:
+        description: 'Android versionCode（Google Play更新のたびに 1, 2, 3... と増やす。空欄なら現在の値）'
+        required: false
+        default: ''
+      version_name:
+        description: 'Android versionName（例: 1.0.0。空欄なら現在の値）'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    name: Build Signed AAB & Test APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up Gradle caching
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Optional version bump
+        if: inputs.version_code != '' || inputs.version_name != ''
+        env:
+          INPUT_VERSION_CODE: ${{ inputs.version_code }}
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            let g = fs.readFileSync("android/app/build.gradle", "utf8");
+            if (/^\d+$/.test(process.env.INPUT_VERSION_CODE || "")) {
+              g = g.replace(/versionCode\s+\d+/, "versionCode " + process.env.INPUT_VERSION_CODE);
+            }
+            if ((process.env.INPUT_VERSION_NAME || "").trim()) {
+              const safe = process.env.INPUT_VERSION_NAME.trim().replace(/"/g, "");
+              g = g.replace(/versionName\s+"[^"]*"/, "versionName \"" + safe + "\"");
+            }
+            fs.writeFileSync("android/app/build.gradle", g);
+          '
+
+      - name: Build frontend & sync Capacitor Android (no server/API keys bundled)
+        env:
+          VITE_API_BASE_URL: ${{ inputs.api_base_url || vars.VITE_API_BASE_URL || '' }}
+          VITE_SUPPORT_EMAIL: ${{ inputs.support_email || vars.VITE_SUPPORT_EMAIL || '' }}
+        run: |
+          npm run lint
+          npm run cap:sync
+
+      - name: Safety check — confirm no server bundle or Gemini API key inside Android assets
+        run: |
+          if [ -f "android/app/src/main/assets/public/server.cjs" ]; then
+            echo "::error::server.cjs must not be packaged inside Android assets"
+            exit 1
+          fi
+          if grep -rnE "AIza[0-9A-Za-z_-]{20,}" android/app/src/main/assets/public/; then
+            echo "::error::Potential Google API key detected in Android assets"
+            exit 1
+          fi
+          echo "Security check passed: zero API keys or server files in Android assets."
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x android/gradlew
+
+      - name: Build Release AAB and Debug APK
+        working-directory: android
+        run: ./gradlew bundleRelease assembleDebug --no-daemon
+
+      - name: Sign Release AAB (when Android keystore secrets are configured)
+        id: sign
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p release-output
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-output/KAKUTEI-test-debug.apk
+
+          AAB_SRC="android/app/build/outputs/bundle/release/app-release.aab"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > /tmp/kakutei-upload.jks
+            cp "$AAB_SRC" release-output/KAKUTEI-google-play-signed.aab
+            EFFECTIVE_KEY_PASS="${KEY_PASS:-$KEYSTORE_PASS}"
+            export EFFECTIVE_KEY_PASS
+            jarsigner -verbose \
+              -sigalg SHA256withRSA \
+              -digestalg SHA-256 \
+              -keystore /tmp/kakutei-upload.jks \
+              -storepass:env KEYSTORE_PASS \
+              -keypass:env EFFECTIVE_KEY_PASS \
+              release-output/KAKUTEI-google-play-signed.aab \
+              "$KEY_ALIAS"
+            jarsigner -verify release-output/KAKUTEI-google-play-signed.aab
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            cp "$AAB_SRC" release-output/KAKUTEI-release-unsigned.aab
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f /tmp/kakutei-upload.jks
+
+      - name: Upload downloadable Android build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: KAKUTEI-Android-Build-${{ github.run_number }}
+          path: release-output/*
+          retention-days: 30
+
+      - name: Write build summary
+        env:
+          IS_SIGNED: ${{ steps.sign.outputs.signed }}
+          API_URL_SET: ${{ (inputs.api_base_url != '' || vars.VITE_API_BASE_URL != '') && 'true' || 'false' }}
+        run: |
+          {
+            echo "## KAKUTEI Android Build 完了"
+            echo ""
+            if [ "$IS_SIGNED" = "true" ]; then
+              echo "- ✅ **Google Play 提出用 署名済み AAB**: \`KAKUTEI-google-play-signed.aab\`"
+            else
+              echo "- ⚠️ **未署名 AAB**: \`KAKUTEI-release-unsigned.aab\`（Google Play へ提出するには GitHub Secrets に署名鍵4項目を登録して再実行してください）"
+            fi
+            echo "- 📱 **実機テスト用 APK**: \`KAKUTEI-test-debug.apk\`"
+            if [ "$API_URL_SET" = "true" ]; then
+              echo "- 🌐 **AI サーバーURL設定**: 設定済み"
+            else
+              echo "- ℹ️ **AI サーバーURL設定**: 未指定（手入力・複式簿記は完全オフライン動作。AI機能を使う場合は Cloud Run のURLを入力して再実行してください）"
+            fi
+            echo "- 🔒 **セキュリティチェック**: Android アセット内に API キーおよびサーバーコードが存在しないことを確認済み"
+          } >> "$GITHUB_STEP_SUMMARY"
