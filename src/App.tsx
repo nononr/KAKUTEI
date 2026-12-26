@@ -241,27 +241,13 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
     [activeEntries, activeDocs]
   );
 
-  const oldestEntryYear = React.useMemo(() => {
-    let minYear: number | null = null;
-    for (const e of activeEntries) {
-      const y = Number(e.date?.slice(0, 4));
-      if (Number.isFinite(y) && y >= 1900 && (minYear === null || y < minYear)) {
-        minYear = y;
-      }
+  const [lastBackupDate, setLastBackupDate] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('kakutei_last_backup_date_v1');
+    } catch {
+      return null;
     }
-    return minYear;
-  }, [activeEntries]);
-
-  const expiredEntries = React.useMemo(() => {
-    const policy = userSettings.retentionPolicy || 'forever';
-    if (policy === 'forever') return [] as JournalEntry[];
-    const years = policy === '7y' ? 7 : policy === '10y' ? 10 : 30;
-    const cutoffYear = new Date().getFullYear() - years;
-    return activeEntries.filter((e) => {
-      const y = Number(e.date?.slice(0, 4));
-      return Number.isFinite(y) && y <= cutoffYear;
-    });
-  }, [activeEntries, userSettings.retentionPolicy]);
+  });
 
   const availableFiscalYears = React.useMemo(() => {
     const yearsSet = new Set<string>([currentYearStr, '2025', '2024']);
@@ -1178,6 +1164,14 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
+      const today = new Date();
+      const dateLabel = `${today.getFullYear()}/${String(today.getMonth() + 1).padStart(2, '0')}/${String(today.getDate()).padStart(2, '0')}`;
+      setLastBackupDate(dateLabel);
+      try {
+        localStorage.setItem('kakutei_last_backup_date_v1', dateLabel);
+      } catch {
+        // ignore storage quota errors
+      }
       showToast(t.toastJsonDownloaded);
     } catch {
       showToast(lang === 'ja' ? 'バックアップの作成に失敗しました。' : 'Backup failed.', 'error');
@@ -1187,28 +1181,6 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
   const handleStartBlankFromSample = () => {
     handleClearAllEntries();
     setStoredDocs((prev) => prev.filter((d) => d.id !== 'doc-sample-1'));
-  };
-
-  const handleArchiveExpiredEntries = () => {
-    if (expiredEntries.length === 0) return;
-    triggerJsonBackup();
-    const expiredIdSet = new Set(expiredEntries.map((e) => e.id));
-    const deletedAt = new Date().toISOString();
-    setEntries((prev) => prev.map((e) => (expiredIdSet.has(e.id) ? { ...e, deletedAt } : e)));
-    playFeedback('delete');
-    setUndoToast({
-      id: `archive-${Date.now()}`,
-      kind: 'batch',
-      ids: Array.from(expiredIdSet),
-      label:
-        lang === 'en'
-          ? `Backed up & moved ${expiredEntries.length} old entries to Trash`
-          : lang === 'ko'
-            ? `백업 후 오래된 기록 ${expiredEntries.length}건을 휴지통으로 이동했습니다`
-            : lang === 'zh'
-              ? `已备份并将 ${expiredEntries.length} 笔旧记录移至回收站`
-              : `バックアップ後、古い記録 ${expiredEntries.length}件をゴミ箱へ移動しました`,
-    });
   };
 
   const handleJsonImport = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -3960,9 +3932,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           onClearAllEntries={handleClearAllEntries}
           hasSampleEntries={hasSampleEntries}
           onStartBlankFromSample={handleStartBlankFromSample}
-          oldestEntryYear={oldestEntryYear}
-          expiredEntriesCount={expiredEntries.length}
-          onArchiveExpiredEntries={handleArchiveExpiredEntries}
+          lastBackupDate={lastBackupDate}
           resetBackup={resetBackup}
           onRestoreResetBackup={handleRestoreFromResetBackup}
           entriesCount={activeEntries.length}

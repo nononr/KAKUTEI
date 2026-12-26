@@ -23,10 +23,9 @@ import {
   RotateCcw,
   BarChart3,
   AlertTriangle,
-  Archive,
   ShieldCheck,
 } from 'lucide-react';
-import { AppTheme, ResetBackupSnapshot, RetentionPolicy, UserSettings } from '../types';
+import { AppTheme, ResetBackupSnapshot, UserSettings } from '../types';
 import { playFeedback } from '../utils/soundEngine';
 import { LANGUAGE_OPTIONS, useI18n } from '../i18n/translations';
 
@@ -49,9 +48,7 @@ interface SettingsSheetProps {
   onClearAllEntries: () => void;
   hasSampleEntries: boolean;
   onStartBlankFromSample: () => void;
-  oldestEntryYear: number | null;
-  expiredEntriesCount: number;
-  onArchiveExpiredEntries: () => void;
+  lastBackupDate: string | null;
   resetBackup: ResetBackupSnapshot | null;
   onRestoreResetBackup: () => void;
   entriesCount: number;
@@ -90,9 +87,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   onClearAllEntries,
   hasSampleEntries,
   onStartBlankFromSample,
-  oldestEntryYear,
-  expiredEntriesCount,
-  onArchiveExpiredEntries,
+  lastBackupDate,
   resetBackup,
   onRestoreResetBackup,
   entriesCount,
@@ -110,7 +105,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   const [confirmClosing, setConfirmClosing] = useState(false);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [confirmResetSample, setConfirmResetSample] = useState(false);
-  const [confirmArchiveExpired, setConfirmArchiveExpired] = useState(false);
+  const [showJsonHelp, setShowJsonHelp] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -122,7 +117,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       setConfirmClosing(false);
       setConfirmClearAll(false);
       setConfirmResetSample(false);
-      setConfirmArchiveExpired(false);
+      setShowJsonHelp(false);
     }
   }, [isOpen, selectedFiscalYear, availableFiscalYears]);
 
@@ -558,10 +553,37 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
 
               {/* セクション5: 出力 */}
               <section className="space-y-3">
-                <h3 className="text-xs font-semibold tracking-wider text-[var(--app-text-muted)] px-1 flex items-center gap-1.5">
-                  <Download className="w-3.5 h-3.5" />
-                  <span>{t.settingsExportSection}</span>
-                </h3>
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <h3 className="text-xs font-semibold tracking-wider text-[var(--app-text-muted)] flex items-center gap-1.5">
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{t.settingsExportSection}</span>
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playFeedback('tap');
+                      setShowJsonHelp((prev) => !prev);
+                    }}
+                    aria-expanded={showJsonHelp}
+                    className={`h-[26px] px-2 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 transition-colors tap-scale cursor-pointer ${
+                      showJsonHelp
+                        ? 'bg-[var(--app-accent)] text-[var(--app-accent-text)] border-[var(--app-accent)]'
+                        : 'bg-[var(--app-surface)] text-[var(--app-text-secondary)] border-[var(--app-border)] hover:bg-[var(--app-surface-muted)]'
+                    }`}
+                  >
+                    <HelpCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {lang === 'en'
+                        ? 'What is JSON?'
+                        : lang === 'ko'
+                          ? 'JSON 사용법'
+                          : lang === 'zh'
+                            ? 'JSON说明'
+                            : 'JSONの使い方'}
+                    </span>
+                  </button>
+                </div>
+
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -608,21 +630,138 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                       <div className="text-[11px] text-[var(--app-text-muted)] truncate">{t.exportCsvSub}</div>
                     </div>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playFeedback('tap');
-                      onClose();
-                      onJsonBackup();
-                    }}
-                    className="min-h-[56px] px-3 py-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)] hover:bg-[var(--app-surface-muted)] text-left flex items-center gap-2.5 tap-scale cursor-pointer"
-                  >
-                    <Save className="w-4 h-4 text-[var(--app-ochre)] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-[var(--app-text)] truncate">{t.exportJsonTitle}</div>
-                      <div className="text-[11px] text-[var(--app-text-muted)] truncate">{t.exportJsonSub}</div>
-                    </div>
-                  </button>
+                  <div className="relative flex items-stretch">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playFeedback('tap');
+                        onClose();
+                        onJsonBackup();
+                      }}
+                      className="flex-1 min-h-[56px] pl-3 pr-9 py-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)] hover:bg-[var(--app-surface-muted)] text-left flex items-center gap-2.5 tap-scale cursor-pointer"
+                    >
+                      <Save className="w-4 h-4 text-[var(--app-ochre)] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-[var(--app-text)] truncate">{t.exportJsonTitle}</div>
+                        <div className="text-[11px] text-[var(--app-text-muted)] truncate">{t.exportJsonSub}</div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        playFeedback('tap');
+                        setShowJsonHelp((prev) => !prev);
+                      }}
+                      aria-label={lang === 'en' ? 'How to use JSON backup' : 'JSONバックアップの使い方'}
+                      title={lang === 'en' ? 'How to use JSON backup' : 'JSONバックアップの使い方'}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center text-[var(--app-text-muted)] hover:text-[var(--app-text)] hover:bg-[var(--app-surface)] transition-colors cursor-pointer"
+                    >
+                      <HelpCircle className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* JSONバックアップの使い方ガイド（？ボタンで開閉） */}
+                <AnimatePresence initial={false}>
+                  {showJsonHelp && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.18 }}
+                      className="overflow-hidden"
+                    >
+                      <div className="rounded-2xl border border-[var(--app-border-strong)] bg-[var(--app-surface-subtle)] p-3.5 space-y-2 text-[11px] leading-relaxed text-[var(--app-text-secondary)]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-xs text-[var(--app-text)] flex items-center gap-1.5">
+                            <ShieldCheck className="w-3.5 h-3.5 text-[var(--app-sage)] shrink-0" />
+                            <span>
+                              {lang === 'en'
+                                ? 'How to Use JSON Backup'
+                                : lang === 'ko'
+                                  ? 'JSON 백업 사용 방법'
+                                  : lang === 'zh'
+                                    ? 'JSON 备份使用说明'
+                                    : 'JSONバックアップの使い方'}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowJsonHelp(false)}
+                            className="text-[11px] font-semibold text-[var(--app-text-muted)] hover:text-[var(--app-text)] cursor-pointer"
+                          >
+                            {lang === 'en' ? 'Close' : lang === 'ko' ? '닫기' : lang === 'zh' ? '关闭' : '閉じる'}
+                          </button>
+                        </div>
+                        <ul className="space-y-1.5 list-disc pl-4">
+                          <li>
+                            <strong className="text-[var(--app-text)]">
+                              {lang === 'en' ? 'What it is: ' : lang === 'ko' ? 'JSON이란?: ' : lang === 'zh' ? '什么是JSON：' : 'JSONとは？：'}
+                            </strong>
+                            {lang === 'en'
+                              ? 'A complete restore/migration file for your journal. (Excel is for viewing/filing; JSON restores data back into KAKUTEI.)'
+                              : lang === 'ko'
+                                ? '전체 분개 데이터를 앱에 그대로 복원·이전하기 위한 파일입니다. (Excel은 확인·제출용, JSON은 앱 복원용)'
+                                : lang === 'zh'
+                                  ? '用于将全部账簿分录原样恢复或迁移到新设备的备份文件。（Excel 用于查看申报，JSON 用于恢复到应用）'
+                                  : '全仕訳をアプリへ元通り戻せる「復元・機種変更用」のファイルです（Excelは確認・提出用、JSONはアプリへ戻す用）。'}
+                          </li>
+                          <li>
+                            <strong className="text-[var(--app-text)]">
+                              {lang === 'en' ? 'Where to keep it: ' : lang === 'ko' ? '보관 방법: ' : lang === 'zh' ? '建议保存位置：' : 'おすすめの保管先：'}
+                            </strong>
+                            {lang === 'en'
+                              ? 'Save it once a year (after tax filing) to Google Drive, a PC, or a USB drive so your data stays safe even if your phone breaks.'
+                              : lang === 'ko'
+                                ? '스마트폰 고장·분실에 대비해 연 1회(세금 신고 후) Google 드라이브·PC·USB 등에 보관해 두면 법정 7년간 안심할 수 있습니다.'
+                                : lang === 'zh'
+                                  ? '建议每年报税后保存到 Google Drive、电脑或 U 盘中，即使更换或损坏手机也能安心保存满法定 7 年。'
+                                  : 'スマホの故障や機種変更でデータが飛ぶのを防ぐため、確定申告後など年1回 Googleドライブ・PC・USBメモリ等へ保存しておくと安心です。'}
+                          </li>
+                          <li>
+                            <strong className="text-[var(--app-text)]">
+                              {lang === 'en' ? 'How to restore: ' : lang === 'ko' ? '복원 방법: ' : lang === 'zh' ? '如何恢复：' : '戻し方：'}
+                            </strong>
+                            {lang === 'en'
+                              ? 'On a new device or after a reset, tap "Restore JSON" in the Import section below and choose your saved file.'
+                              : lang === 'ko'
+                                ? '새 기기나 초기화 후 아래「불러오기 → JSON 복원」에서 저장한 파일을 선택하면 그대로 복구됩니다.'
+                                : lang === 'zh'
+                                  ? '在新设备或清空后，点击下方“导入 → JSON 恢复”并选择该备份文件即可还原。'
+                                  : '新しいスマホや初期化後に、下の「読込 → JSON復元」から保存したファイルを選ぶだけで元通りになります。'}
+                          </li>
+                        </ul>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                {/* 最終バックアップ日 + 年1回の外部保存メモ */}
+                <div className="px-1 space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-[var(--app-text-muted)]">
+                    <span>
+                      {lang === 'en'
+                        ? 'Last backup'
+                        : lang === 'ko'
+                          ? '마지막 백업'
+                          : lang === 'zh'
+                            ? '上次备份'
+                            : '最終バックアップ'}
+                    </span>
+                    <span className="font-mono tabular-nums font-semibold text-[var(--app-text-secondary)]">
+                      {lastBackupDate || (lang === 'en' ? 'Not yet' : lang === 'ko' ? '미실시' : lang === 'zh' ? '尚未备份' : '未実施')}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--app-text-muted)] leading-relaxed">
+                    {lang === 'en'
+                      ? 'Records are never auto-deleted. To protect against device loss and meet the 7-year tax retention rule, back up once a year to Google Drive, a PC, or USB.'
+                      : lang === 'ko'
+                        ? '장부 데이터는 자동 삭제되지 않습니다. 기기 고장·교체 및 법정 7년 보관에 대비해 연 1회 외부(Google 드라이브·PC·USB 등) 백업을 권장합니다.'
+                        : lang === 'zh'
+                          ? '账簿数据不会自动删除。为防设备故障并满足法定7年保存要求，建议每年至少备份一次到云盘、电脑或U盘。'
+                          : '※ 帳簿データは自動削除されません。スマホの故障・機種変更や法定保存（原則7年）に備え、年1回はGoogleドライブ・PC・USB等への保存をおすすめします。'}
+                  </p>
                 </div>
               </section>
 
@@ -783,222 +922,6 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                     <HelpCircle className="w-4 h-4 shrink-0" />
                     <span>{t.aoShiroGuideBtn}</span>
                   </button>
-                </div>
-              </section>
-
-              {/* セクション7.5: 帳簿データの保存期間（法定7年・最長10年・30年以上も自動削除なし） */}
-              <section className="space-y-3">
-                <h3 className="text-xs font-semibold tracking-wider text-[var(--app-text-muted)] px-1 flex items-center gap-1.5">
-                  <Archive className="w-3.5 h-3.5" />
-                  <span>
-                    {lang === 'en'
-                      ? 'Bookkeeping Data Retention'
-                      : lang === 'ko'
-                        ? '장부 데이터 보관 기간'
-                        : lang === 'zh'
-                          ? '账簿数据保存期限'
-                          : '帳簿データの保存期間（自動削除なし）'}
-                  </span>
-                </h3>
-                <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)] p-3.5 space-y-3">
-                  <div className="flex items-start gap-2.5">
-                    <ShieldCheck className="w-4 h-4 text-[var(--app-sage)] shrink-0 mt-0.5" />
-                    <p className="text-[11px] text-[var(--app-text-secondary)] leading-relaxed">
-                      {lang === 'en'
-                        ? 'KAKUTEI never silently auto-deletes your accounting records. Text entries take minimal storage and can be kept for 30+ years. Statutory retention in Japan is 7 years (up to 10 years for loss carryforwards).'
-                        : lang === 'ko'
-                          ? 'KAKUTEI는 장부 기록을 자동으로 삭제하지 않습니다. 텍스트 분개는 용량이 매우 작아 30년 이상 그대로 보관할 수 있으며, 법정 보관 기간(원칙 7년·최장 10년)을 넘긴 데이터는 백업 후 안전하게 정리할 수 있습니다.'
-                          : lang === 'zh'
-                            ? 'KAKUTEI 绝不会静默自动删除您的账簿记录。文本分录占用空间极小，可安全保存 30 年以上；如需按法定保存期（7年/10年）整理旧数据，可先备份再移至回收站。'
-                            : 'KAKUTEIは大切な帳簿を勝手に自動削除しません。文字データは非常に軽いため30年以上そのまま保存できます（確定申告の法定保存は原則7年・赤字繰越等は最長10年）。'}
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    {(
-                      [
-                        {
-                          id: 'forever' as RetentionPolicy,
-                          title:
-                            lang === 'en'
-                              ? 'Keep Forever'
-                              : lang === 'ko'
-                                ? '무기한 보관'
-                                : lang === 'zh'
-                                  ? '永久保存'
-                                  : 'そのまま保存',
-                          sub:
-                            lang === 'en'
-                              ? 'Recommended · No limit'
-                              : lang === 'ko'
-                                ? '권장 · 자동삭제 없음'
-                                : lang === 'zh'
-                                  ? '推荐 · 不限年限'
-                                  : '推奨・無期限',
-                        },
-                        {
-                          id: '7y' as RetentionPolicy,
-                          title:
-                            lang === 'en'
-                              ? '7 Years Guide'
-                              : lang === 'ko'
-                                ? '7년 기준'
-                                : lang === 'zh'
-                                  ? '7年提示'
-                                  : '7年目安',
-                          sub:
-                            lang === 'en'
-                              ? 'Standard tax law'
-                              : lang === 'ko'
-                                ? '일반 법정 보관'
-                                : lang === 'zh'
-                                  ? '常规法定保存期'
-                                  : '青色・白色の法定原則',
-                        },
-                        {
-                          id: '10y' as RetentionPolicy,
-                          title:
-                            lang === 'en'
-                              ? '10 Years Guide'
-                              : lang === 'ko'
-                                ? '10년 기준'
-                                : lang === 'zh'
-                                  ? '10年提示'
-                                  : '10年目安',
-                          sub:
-                            lang === 'en'
-                              ? 'Loss carryforward'
-                              : lang === 'ko'
-                                ? '적자 이월 등 최장'
-                                : lang === 'zh'
-                                  ? '亏损结转最长要求'
-                                  : '赤字繰越等の最長基準',
-                        },
-                        {
-                          id: '30y' as RetentionPolicy,
-                          title:
-                            lang === 'en'
-                              ? '30 Years Guide'
-                              : lang === 'ko'
-                                ? '30년 기준'
-                                : lang === 'zh'
-                                  ? '30年提示'
-                                  : '30年目安',
-                          sub:
-                            lang === 'en'
-                              ? 'Long-term archive'
-                              : lang === 'ko'
-                                ? '장기 사업 이력'
-                                : lang === 'zh'
-                                  ? '长期经营档案'
-                                  : '長期の事業履歴保存',
-                        },
-                      ] as const
-                    ).map((opt) => {
-                      const active = (settings.retentionPolicy || 'forever') === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            playFeedback('tap');
-                            setConfirmArchiveExpired(false);
-                            onUpdateSettings({ ...settings, retentionPolicy: opt.id });
-                          }}
-                          className={`min-h-[50px] px-3 py-2 rounded-xl border text-left transition-all tap-scale cursor-pointer ${
-                            active
-                              ? 'border-[var(--app-accent)] bg-[var(--app-surface)] ring-1 ring-[var(--app-accent)]'
-                              : 'border-[var(--app-border)] bg-[var(--app-surface)] hover:bg-[var(--app-surface-muted)]'
-                          }`}
-                        >
-                          <div className="text-xs font-bold text-[var(--app-text)]">{opt.title}</div>
-                          <div className="text-[10px] text-[var(--app-text-muted)] mt-0.5 truncate">{opt.sub}</div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="flex items-center justify-between text-[11px] text-[var(--app-text-muted)] pt-1 border-t border-[var(--app-border)]">
-                    <span>
-                      {lang === 'en'
-                        ? 'Current records'
-                        : lang === 'ko'
-                          ? '현재 보관 현황'
-                          : lang === 'zh'
-                            ? '当前保存范围'
-                            : '現在の保存状況'}
-                    </span>
-                    <span className="font-mono font-semibold text-[var(--app-text-secondary)] tabular-nums">
-                      {oldestEntryYear
-                        ? `${oldestEntryYear}〜 · ${entriesCount}${lang === 'en' ? ' entries' : '件'}`
-                        : `0${lang === 'en' ? ' entries' : '件'}`}
-                    </span>
-                  </div>
-
-                  {settings.retentionPolicy !== 'forever' && expiredEntriesCount > 0 && (
-                    <div className="rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] p-3 space-y-2">
-                      <div className="text-xs font-semibold text-[var(--app-text)]">
-                        {lang === 'en'
-                          ? `${expiredEntriesCount} entries are older than ${settings.retentionPolicy.replace('y', '')} years.`
-                          : lang === 'ko'
-                            ? `보관 기준(${settings.retentionPolicy.replace('y', '')}년)을 지난 기록이 ${expiredEntriesCount}건 있습니다.`
-                            : lang === 'zh'
-                              ? `有 ${expiredEntriesCount} 笔记录已超过 ${settings.retentionPolicy.replace('y', '')} 年保存提示。`
-                              : `目安（${settings.retentionPolicy.replace('y', '')}年）を過ぎた記録が ${expiredEntriesCount}件 あります。`}
-                      </div>
-                      <p className="text-[11px] text-[var(--app-text-muted)] leading-relaxed">
-                        {lang === 'en'
-                          ? 'You can keep them as-is, or download a JSON backup first and move older entries safely to Trash.'
-                          : 'そのまま残しても問題ありません。整理したい場合はJSONバックアップ保存後にゴミ箱へ移動できます。'}
-                      </p>
-                      {!confirmArchiveExpired ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playFeedback('tap');
-                            setConfirmArchiveExpired(true);
-                          }}
-                          className="w-full min-h-[38px] px-3 rounded-lg border border-[var(--app-border-strong)] bg-[var(--app-surface-subtle)] hover:bg-[var(--app-surface-muted)] text-xs font-semibold text-[var(--app-text)] flex items-center justify-center gap-1.5 tap-scale cursor-pointer"
-                        >
-                          <Archive className="w-3.5 h-3.5 shrink-0" />
-                          <span>
-                            {lang === 'en'
-                              ? 'Backup & Move Old Entries to Trash'
-                              : 'JSONバックアップして古い記録を整理'}
-                          </span>
-                        </button>
-                      ) : (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setConfirmArchiveExpired(false);
-                              onArchiveExpiredEntries();
-                              onClose();
-                            }}
-                            className="flex-1 min-h-[38px] px-3 rounded-lg bg-[var(--app-accent)] text-[var(--app-accent-text)] text-xs font-bold flex items-center justify-center gap-1.5 tap-scale cursor-pointer whitespace-nowrap"
-                          >
-                            <Archive className="w-3.5 h-3.5 shrink-0" />
-                            <span>
-                              {lang === 'en'
-                                ? `Backup & Move (${expiredEntriesCount})`
-                                : `バックアップ＋${expiredEntriesCount}件をゴミ箱へ`}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              playFeedback('tap');
-                              setConfirmArchiveExpired(false);
-                            }}
-                            className="min-h-[38px] px-3 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-[var(--app-text-secondary)] tap-scale cursor-pointer whitespace-nowrap"
-                          >
-                            {t.cancelBtn}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
                 </div>
               </section>
 
