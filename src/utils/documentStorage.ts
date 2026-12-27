@@ -106,6 +106,7 @@ export interface PreparedDocumentPayload {
   mimeType: string;
   sizeBytes: number;
   wasCompressed: boolean;
+  isPdfDetected: boolean;
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -127,45 +128,80 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
 }
 
 /**
- * Compresses large receipt photos (JPEG/PNG/WebP) to max 1600px JPEG (0.82 quality)
- * so AI scanning is faster and IndexedDB / mobile uploads stay well within limits.
+ * Checks the first 5 bytes of a File for the "%PDF-" magic header.
+ * Crucial on Android where content:// pickers sometimes omit ".pdf" from file.name!
+ */
+async function hasPdfMagicHeader(file: File): Promise<boolean> {
+  try {
+    const headBuf = await file.slice(0, 8).arrayBuffer();
+    const bytes = new Uint8Array(headBuf);
+    return (
+      bytes.length >= 4 &&
+      bytes[0] === 0x25 && // %
+      bytes[1] === 0x50 && // P
+      bytes[2] === 0x44 && // D
+      bytes[3] === 0x46    // F
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Optimizes receipt photos while preserving full readability on LONG/TALL receipts
+ * (short side capped at 1600px, long side allowed up to 4200px, JPEG 0.88).
+ * Also reliably detects PDFs via extension, MIME type, AND "%PDF-" magic bytes.
  */
 export async function prepareDocumentPayload(file: File, lowerName: string): Promise<PreparedDocumentPayload> {
+  const isPdfDetected =
+    lowerName.endsWith('.pdf') ||
+    (file.type || '').toLowerCase().includes('pdf') ||
+    (await hasPdfMagicHeader(file));
+
   const originalDataUrl = await readFileAsDataUrl(file);
-  const originalMime = file.type || (lowerName.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
+  const originalMime = isPdfDetected ? 'application/pdf' : file.type || 'image/jpeg';
   const isCompressibleImage =
-    originalMime === 'image/jpeg' || originalMime === 'image/png' || originalMime === 'image/webp';
+    !isPdfDetected &&
+    (originalMime === 'image/jpeg' || originalMime === 'image/png' || originalMime === 'image/webp');
 
   if (isCompressibleImage && typeof document !== 'undefined') {
     try {
       const img = await loadImageElement(originalDataUrl);
-      const maxDim = 1600;
-      const needsResize = img.naturalWidth > maxDim || img.naturalHeight > maxDim;
-      const needsCompress = file.size > 450 * 1024 || needsResize;
+      const w = img.naturalWidth;
+      const h = img.naturalHeight;
+      if (w > 0 && h > 0) {
+        const shortSide = Math.min(w, h);
+        const longSide = Math.max(w, h);
+        const maxShort = 1600;
+        const maxLong = 4200; // Keeps long receipts ~1400x4200px crisp instead of crushing width to 500px!
+        const scale = Math.min(1, maxShort / shortSide, maxLong / longSide);
+        const needsResize = scale < 0.99;
+        const needsCompress = file.size > 900 * 1024 || needsResize;
 
-      if (needsCompress && img.naturalWidth > 0 && img.naturalHeight > 0) {
-        const scale = needsResize ? Math.min(maxDim / img.naturalWidth, maxDim / img.naturalHeight) : 1;
-        const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
-        const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = targetW;
-        canvas.height = targetH;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, targetW, targetH);
-          ctx.drawImage(img, 0, 0, targetW, targetH);
-          const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.82);
-          const compressedBase64 = compressedDataUrl.split(',')[1] || '';
-          const estimatedBytes = Math.round((compressedBase64.length * 3) / 4);
-          if (compressedBase64 && estimatedBytes < file.size) {
-            return {
-              dataUrl: compressedDataUrl,
-              base64: compressedBase64,
-              mimeType: 'image/jpeg',
-              sizeBytes: estimatedBytes,
-              wasCompressed: true,
-            };
+        if (needsCompress) {
+          const targetW = Math.max(1, Math.round(w * scale));
+          const targetH = Math.max(1, Math.round(h * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, targetW, targetH);
+            ctx.drawImage(img, 0, 0, targetW, targetH);
+            const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.88);
+            const compressedBase64 = compressedDataUrl.split(',')[1] || '';
+            const estimatedBytes = Math.round((compressedBase64.length * 3) / 4);
+            if (compressedBase64 && estimatedBytes < file.size) {
+              return {
+                dataUrl: compressedDataUrl,
+                base64: compressedBase64,
+                mimeType: 'image/jpeg',
+                sizeBytes: estimatedBytes,
+                wasCompressed: true,
+                isPdfDetected: false,
+              };
+            }
           }
         }
       }
@@ -181,5 +217,6 @@ export async function prepareDocumentPayload(file: File, lowerName: string): Pro
     mimeType: originalMime,
     sizeBytes: file.size,
     wasCompressed: false,
+    isPdfDetected,
   };
 }

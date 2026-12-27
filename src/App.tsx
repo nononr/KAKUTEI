@@ -74,6 +74,7 @@ import { TrashSheet, isTrashExpired } from './components/TrashSheet';
 import { ContactSheet } from './components/ContactSheet';
 import { QuickEntrySheet, QuickEntryMode } from './components/QuickEntrySheet';
 import { FileReviewModal, ParsedFileEntryDraft } from './components/FileReviewModal';
+import { ZoomableDocViewer } from './components/ZoomableDocViewer';
 import { PrintableReport } from './components/PrintableReport';
 import { LegalModal, AoShiroModal } from './components/LegalModals';
 import { KakuteiLogo } from './components/KakuteiLogo';
@@ -190,8 +191,11 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
   const [parsedFileEntries, setParsedFileEntries] = useState<ParsedFileEntryDraft[] | null>(null);
   const [parsedFilePreview, setParsedFilePreview] = useState<{
     dataUrl?: string;
+    previewPages?: string[];
+    totalPages?: number;
     fileType: 'image' | 'pdf' | 'spreadsheet';
   } | null>(null);
+  const [pendingReviewDoc, setPendingReviewDoc] = useState<StoredDocument | null>(null);
   const [showFileModal, setShowFileModal] = useState(false);
 
   // Filtering states in Journal list (advanced filters collapsed by default for clean UI)
@@ -941,7 +945,17 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
       const fileName = file.name;
       const lowerName = fileName.toLowerCase();
 
-      if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls') || lowerName.endsWith('.csv')) {
+      const lowerMime = (file.type || '').toLowerCase();
+      const isSpreadsheet =
+        lowerName.endsWith('.xlsx') ||
+        lowerName.endsWith('.xls') ||
+        lowerName.endsWith('.csv') ||
+        lowerMime.includes('spreadsheetml') ||
+        lowerMime.includes('ms-excel') ||
+        lowerMime.includes('text/csv') ||
+        lowerMime.includes('application/csv');
+
+      if (isSpreadsheet) {
         const buffer = await file.arrayBuffer();
         const workbook = XLSX.read(buffer, { type: 'array' });
         let extractedText = '';
@@ -993,21 +1007,19 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                 ? `・全${meta.sheetCount}シート`
                 : ` · ${meta.sheetCount} sheets`
               : '';
-          setStoredDocs((prev) => [
-            {
-              id: `doc-${Date.now()}`,
-              fileName,
-              fileType: 'spreadsheet',
-              fileSizeText,
-              uploadedAt: nowStr,
-              parsedEntriesCount: mapped.length,
-              note:
-                lang === 'ja'
-                  ? `表計算ファイル${sourceLabel}（${mapped.length}件抽出${sheetInfo}）`
-                  : `Excel/CSV (${mapped.length}${sheetInfo})`,
-            },
-            ...prev,
-          ]);
+          // 「一括登録」を押したときだけ証憑保管庫へ保存（キャンセル時は残さない）
+          setPendingReviewDoc({
+            id: `doc-${Date.now()}`,
+            fileName,
+            fileType: 'spreadsheet',
+            fileSizeText,
+            uploadedAt: nowStr,
+            parsedEntriesCount: mapped.length,
+            note:
+              lang === 'ja'
+                ? `表計算ファイル${sourceLabel}（${mapped.length}件抽出${sheetInfo}）`
+                : `Excel/CSV (${mapped.length}${sheetInfo})`,
+          });
           setLastCapturedDoc(null);
           setParsedFileEntries(mapped);
           setParsedFilePreview({ fileType: 'spreadsheet' });
@@ -1084,7 +1096,8 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           prepared.sizeBytes < 1024 * 1024
             ? `${Math.max(1, Math.round(prepared.sizeBytes / 1024))} KB`
             : `${(prepared.sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
-        const isPdf = lowerName.endsWith('.pdf');
+        // Androidのファイル選択では拡張子.pdfが落ちることがあるため、MIME・%PDF-ヘッダ判定を使用
+        const isPdf = prepared.isPdfDetected;
         const safeDataUrl = prepared.sizeBytes < 10 * 1024 * 1024 ? prepared.dataUrl : undefined;
 
         const applyRulesForDoc = (rawDrafts: ParsedFileEntryDraft[]) => {
@@ -1117,6 +1130,10 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           const hasAmount = drafts.some((d) => d.debitAmount > 0);
           const totalPages = ocrResult?.totalPages || (ocrResult?.pages?.length ?? 1);
           const scannedPages = ocrResult?.scannedPages || (ocrResult?.pages?.length ?? 1);
+          const pdfPreviewPages =
+            isPdf && ocrResult?.previewImages && ocrResult.previewImages.length > 0
+              ? ocrResult.previewImages
+              : undefined;
           const pdfTruncated = isPdf && totalPages > scannedPages;
           const pageLabelJa =
             isPdf && totalPages > 1
@@ -1124,25 +1141,28 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                 ? `・全${totalPages}ページ中${scannedPages}ページ解析`
                 : `・全${totalPages}ページ解析`
               : '';
-          const savedDoc: StoredDocument = {
+          const stagedDoc: StoredDocument = {
             id: `doc-${Date.now()}`,
             fileName,
             fileType: isPdf ? 'pdf' : 'image',
             fileSizeText: storedSizeText,
             uploadedAt: nowStr,
             fileData: safeDataUrl,
+            previewPages: pdfPreviewPages,
             parsedEntriesCount: drafts.length,
             note:
               lang === 'ja'
                 ? `${isPdf ? 'PDF書類' : 'レシート画像'}（端末OCR ${hasAmount ? `${drafts.length}件抽出` : '保管済'}${pageLabelJa}${prepared.wasCompressed ? '・最適化済' : ''}）`
                 : `${isPdf ? 'PDF' : 'Receipt photo'} (OCR ${drafts.length}${isPdf && totalPages > 1 ? ` · ${scannedPages}/${totalPages}p` : ''})`,
           };
-          setStoredDocs((prev) => [savedDoc, ...prev]);
-          // 仕訳確認モーダルへ直接遷移するため、＋画面側に古い写真カードを残さない
+          // キャンセル時に証憑保管庫へゴミを残さないため、確定登録時まで pendingReviewDoc に一時保持する
+          setPendingReviewDoc(stagedDoc);
           setLastCapturedDoc(null);
           setParsedFileEntries(drafts);
           setParsedFilePreview({
             dataUrl: safeDataUrl,
+            previewPages: pdfPreviewPages,
+            totalPages: isPdf ? totalPages : undefined,
             fileType: isPdf ? 'pdf' : 'image',
           });
           setQuickSheetOpen(false);
@@ -1160,8 +1180,8 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
               hasAmount
                 ? extractedToast(fileName, drafts.length)
                 : lang === 'en'
-                  ? `Saved "${fileName}" — please verify the amount below to register.`
-                  : `「${fileName}」を読み込みました。金額を確認して登録してください。`,
+                  ? `Loaded "${fileName}" — zoom the preview and enter the amount below.`
+                  : `「${fileName}」を読み込みました。プレビューを拡大確認して金額を入力してください。`,
               hasAmount ? 'success' : 'info'
             );
           }
@@ -1214,7 +1234,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
         }));
         const mapped = applyRulesForDoc(rawMapped);
 
-        const savedDoc: StoredDocument = {
+        const stagedDoc: StoredDocument = {
           id: `doc-${Date.now()}`,
           fileName,
           fileType: isPdf ? 'pdf' : 'image',
@@ -1227,7 +1247,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
               ? `${isPdf ? 'PDF書類' : '領収書画像'}（AI抽出 ${mapped.length}件${prepared.wasCompressed ? '・最適化済' : ''}）`
               : `${isPdf ? 'PDF' : 'Image'} (AI ${mapped.length})`,
         };
-        setStoredDocs((prev) => [savedDoc, ...prev]);
+        setPendingReviewDoc(stagedDoc);
         setLastCapturedDoc(null);
         setParsedFileEntries(mapped);
         setParsedFilePreview({
@@ -1345,6 +1365,15 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
     });
 
     setEntries((prev) => [...newJournalEntries, ...prev]);
+    // 登録確定時にのみ証憑保管庫へ保存する（キャンセル時は保存しない）
+    if (pendingReviewDoc) {
+      const committedDoc: StoredDocument = {
+        ...pendingReviewDoc,
+        parsedEntriesCount: newJournalEntries.length,
+      };
+      setStoredDocs((prev) => [committedDoc, ...prev]);
+      setPendingReviewDoc(null);
+    }
     setShowFileModal(false);
     setParsedFileEntries(null);
     setParsedFilePreview(null);
@@ -3976,7 +4005,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                         </div>
 
                         <div className="flex items-center justify-between pt-2.5 border-t border-[var(--app-border)] gap-2">
-                          {doc.fileData ? (
+                          {doc.fileData || (doc.previewPages && doc.previewPages.length > 0) ? (
                             <button
                               type="button"
                               onClick={() => {
@@ -4186,6 +4215,8 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           isOpen={showFileModal}
           fileName={parsedFileName}
           previewDataUrl={parsedFilePreview?.dataUrl}
+          previewPages={parsedFilePreview?.previewPages}
+          totalPdfPages={parsedFilePreview?.totalPages}
           previewFileType={parsedFilePreview?.fileType}
           entries={parsedFileEntries}
           cardMode={reviewCardMode}
@@ -4216,48 +4247,36 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           onClose={() => {
             setShowFileModal(false);
             setParsedFilePreview(null);
+            setPendingReviewDoc(null);
             setLastCapturedDoc(null);
           }}
           onConfirmBatch={handleBatchRegisterEntries}
           onNotify={showToast}
         />
 
-        {/* In-App Document Preview Modal */}
-        <AnimatePresence>
-          {previewDoc && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setPreviewDoc(null)}
-              className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
-            >
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className="app-surface rounded-2xl border max-w-3xl w-full max-h-[88dvh] flex flex-col overflow-hidden shadow-2xl"
-              >
-                <div className="px-5 py-3.5 border-b border-[var(--app-border)] flex items-center justify-between gap-3">
-                  <span className="font-bold text-sm text-[var(--app-text)] truncate">{previewDoc.fileName}</span>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewDoc(null)}
-                    className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-[var(--app-surface-muted)] cursor-pointer"
-                    aria-label={t.cancelBtn}
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-                <div className="flex-1 overflow-auto p-4 bg-[var(--app-surface-subtle)] flex items-center justify-center">
-                  {previewDoc.fileType === 'image' && previewDoc.fileData ? (
-                    <img src={previewDoc.fileData} alt={previewDoc.fileName} className="max-w-full max-h-[70vh] rounded-xl object-contain" />
-                  ) : previewDoc.fileData ? (
-                    <iframe src={previewDoc.fileData} title={previewDoc.fileName} className="w-full h-[70vh] rounded-xl border border-[var(--app-border)] bg-white" />
-                  ) : null}
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {/* In-App Zoomable Document & PDF Preview Modal (Android WebView safe) */}
+        <ZoomableDocViewer
+          isOpen={Boolean(previewDoc)}
+          title={previewDoc?.fileName || ''}
+          fileType={previewDoc?.fileType || 'image'}
+          images={
+            previewDoc
+              ? previewDoc.fileType === 'pdf'
+                ? previewDoc.previewPages && previewDoc.previewPages.length > 0
+                  ? previewDoc.previewPages
+                  : []
+                : previewDoc.fileData
+                  ? [previewDoc.fileData]
+                  : []
+              : []
+          }
+          fallbackPdfUrl={
+            previewDoc?.fileType === 'pdf' && (!previewDoc.previewPages || previewDoc.previewPages.length === 0)
+              ? previewDoc.fileData
+              : undefined
+          }
+          onClose={() => setPreviewDoc(null)}
+        />
 
         {/* Settings / Trash / Contact / Legal / AoShiro */}
         <SettingsSheet

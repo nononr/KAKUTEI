@@ -110,6 +110,7 @@ export interface StoredDocument {
   fileSizeText: string;
   uploadedAt: string; // YYYY-MM-DD HH:mm
   fileData?: string; // Data URL for preview or download
+  previewPages?: string[]; // Rendered JPEG page previews for multi-page PDFs (Android WebView safe)
   parsedEntriesCount: number;
   note?: string;
   // ゴミ箱（ソフトデリート）対応のための削除日時（ISO 8601）

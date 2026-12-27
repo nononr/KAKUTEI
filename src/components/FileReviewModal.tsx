@@ -1,10 +1,24 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Table, Percent, Layers, Check, CreditCard, ShieldAlert, Sparkles } from 'lucide-react';
+import {
+  X,
+  Table,
+  Percent,
+  Layers,
+  Check,
+  CreditCard,
+  ShieldAlert,
+  Sparkles,
+  ZoomIn,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+} from 'lucide-react';
 import { ACCOUNT_LIST, CardSettlementMode } from '../types';
 import { playFeedback } from '../utils/soundEngine';
 import { useI18n } from '../i18n/translations';
 import { applyApportionmentRateToDraft, stripApportionmentMemo } from '../utils/smartExpenseRules';
+import { ZoomableDocViewer } from './ZoomableDocViewer';
 
 export interface ParsedFileEntryDraft {
   selected: boolean;
@@ -27,6 +41,8 @@ interface FileReviewModalProps {
   isOpen: boolean;
   fileName: string | null;
   previewDataUrl?: string | null;
+  previewPages?: string[] | null;
+  totalPdfPages?: number | null;
   previewFileType?: 'image' | 'pdf' | 'spreadsheet' | null;
   entries: ParsedFileEntryDraft[] | null;
   cardMode: CardSettlementMode;
@@ -41,6 +57,8 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
   isOpen,
   fileName,
   previewDataUrl = null,
+  previewPages = null,
+  totalPdfPages = null,
   previewFileType = null,
   entries,
   cardMode,
@@ -52,8 +70,39 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
 }) => {
   const { lang, t, accountName } = useI18n();
   const [showPreview, setShowPreview] = React.useState(true);
+  const [previewPageIdx, setPreviewPageIdx] = React.useState(0);
+  const [zoomOpen, setZoomOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    setPreviewPageIdx(0);
+    setZoomOpen(false);
+  }, [fileName, isOpen]);
 
   if (!entries) return null;
+
+  const previewImageList: string[] =
+    previewFileType === 'pdf'
+      ? previewPages && previewPages.length > 0
+        ? previewPages
+        : []
+      : previewFileType === 'image' && previewDataUrl
+        ? [previewDataUrl]
+        : [];
+  const activePreviewImg = previewImageList[previewPageIdx] || previewImageList[0] || null;
+  const hasVisualPreview =
+    previewFileType === 'image'
+      ? Boolean(activePreviewImg)
+      : previewFileType === 'pdf'
+        ? Boolean(activePreviewImg || previewDataUrl)
+        : false;
+  const previewTitleLabel =
+    previewFileType === 'pdf'
+      ? lang === 'en'
+        ? `Loaded PDF${totalPdfPages && totalPdfPages > 1 ? ` (${totalPdfPages} pages)` : ''}`
+        : `読み込んだPDF${totalPdfPages && totalPdfPages > 1 ? `（全${totalPdfPages}ページ）` : ''}`
+      : lang === 'en'
+        ? 'Loaded Receipt Photo'
+        : '読み込んだレシート画像';
 
   const selectedCount = entries.filter(e => e.selected).length;
   const selectedTotal = entries
@@ -158,6 +207,7 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
   };
 
   return (
+    <>
     <AnimatePresence>
       {isOpen && (
         <motion.div
@@ -370,32 +420,99 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
 
             {/* Table Body */}
             <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-3.5">
-              {previewDataUrl && previewFileType === 'image' && (
-                <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)] p-3 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[var(--app-text)]">
-                      {lang === 'en' ? 'Captured Receipt Photo' : '読み込んだレシート画像'}
+              {hasVisualPreview && (
+                <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)] p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[var(--app-text)] inline-flex items-center gap-1.5">
+                      {previewFileType === 'pdf' && <FileText className="w-3.5 h-3.5 text-[var(--app-accent)]" />}
+                      <span>{previewTitleLabel}</span>
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowPreview((v) => !v)}
-                      className="text-[11px] font-semibold text-[var(--app-text-muted)] hover:text-[var(--app-text)] cursor-pointer"
-                    >
-                      {showPreview
-                        ? lang === 'en'
-                          ? 'Hide photo'
-                          : '写真をたたむ'
-                        : lang === 'en'
-                          ? 'Show photo'
-                          : '写真を表示'}
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {previewImageList.length > 1 && showPreview && (
+                        <div className="inline-flex items-center gap-1 bg-[var(--app-surface)] border border-[var(--app-border)] rounded-lg px-1 py-0.5">
+                          <button
+                            type="button"
+                            disabled={previewPageIdx <= 0}
+                            onClick={() => {
+                              playFeedback('tap');
+                              setPreviewPageIdx((p) => Math.max(0, p - 1));
+                            }}
+                            className="p-1 rounded hover:bg-[var(--app-surface-muted)] disabled:opacity-35 cursor-pointer"
+                            aria-label="Prev page"
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="text-[11px] font-mono font-bold px-1 tabular-nums">
+                            {previewPageIdx + 1}/{previewImageList.length}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={previewPageIdx >= previewImageList.length - 1}
+                            onClick={() => {
+                              playFeedback('tap');
+                              setPreviewPageIdx((p) => Math.min(previewImageList.length - 1, p + 1));
+                            }}
+                            className="p-1 rounded hover:bg-[var(--app-surface-muted)] disabled:opacity-35 cursor-pointer"
+                            aria-label="Next page"
+                          >
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                      {activePreviewImg && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playFeedback('tap');
+                            setZoomOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--app-accent)] text-[var(--app-accent-text)] text-[11px] font-bold tap-scale cursor-pointer"
+                        >
+                          <ZoomIn className="w-3.5 h-3.5" />
+                          <span>{lang === 'en' ? 'Zoom' : '拡大して見る'}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowPreview((v) => !v)}
+                        className="text-[11px] font-semibold text-[var(--app-text-muted)] hover:text-[var(--app-text)] cursor-pointer"
+                      >
+                        {showPreview
+                          ? lang === 'en'
+                            ? 'Hide'
+                            : 'たたむ'
+                          : lang === 'en'
+                            ? 'Show'
+                            : '表示'}
+                      </button>
+                    </div>
                   </div>
+
                   {showPreview && (
-                    <img
-                      src={previewDataUrl}
-                      alt={fileName || 'Receipt'}
-                      className="w-full max-h-[210px] object-contain rounded-lg bg-black/5 border border-[var(--app-border)]"
-                    />
+                    activePreviewImg ? (
+                      <div className="relative group">
+                        <img
+                          src={activePreviewImg}
+                          alt={fileName || 'Document'}
+                          onClick={() => {
+                            playFeedback('tap');
+                            setZoomOpen(true);
+                          }}
+                          className="w-full max-h-[230px] object-contain rounded-lg bg-black/5 border border-[var(--app-border)] cursor-zoom-in"
+                        />
+                        <div className="mt-1 text-center text-[10px] text-[var(--app-text-muted)]">
+                          {lang === 'en'
+                            ? 'Tap the preview image to zoom in up to 350%.'
+                            : '画像をタップすると最大350%まで拡大して細部を確認できます'}
+                        </div>
+                      </div>
+                    ) : previewFileType === 'pdf' && previewDataUrl ? (
+                      <iframe
+                        src={previewDataUrl}
+                        title={fileName || 'PDF'}
+                        className="w-full h-[240px] rounded-lg border border-[var(--app-border)] bg-white"
+                      />
+                    ) : null
                   )}
                 </div>
               )}
@@ -632,5 +749,16 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
         </motion.div>
       )}
     </AnimatePresence>
+    <ZoomableDocViewer
+      isOpen={zoomOpen}
+      title={fileName || previewTitleLabel}
+      fileType={previewFileType === 'pdf' ? 'pdf' : 'image'}
+      images={previewImageList}
+      fallbackPdfUrl={previewFileType === 'pdf' && previewDataUrl ? previewDataUrl : undefined}
+      initialPageIndex={previewPageIdx}
+      totalPages={totalPdfPages || undefined}
+      onClose={() => setZoomOpen(false)}
+    />
+    </>
   );
 };
