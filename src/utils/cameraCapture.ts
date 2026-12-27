@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core';
-import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
+import { Camera, CameraDirection, CameraResultType, CameraSource } from '@capacitor/camera';
 
 export interface CameraCaptureResult {
   file: File | null;
@@ -20,18 +20,18 @@ export function isNativeCameraSupported(): boolean {
 }
 
 /**
- * Launches the native Android/iOS camera via @capacitor/camera using CameraResultType.Uri
- * (avoids Android WebView Base64 IPC memory limits) and converts photo.webPath to a File.
- * If the plugin rejects for any non-cancel / non-permission reason, sets `fallbackToInput: true`
- * so the caller can seamlessly trigger Capacitor's BridgeWebChromeClient `<input capture="environment">`.
+ * Launches the native Android/iOS REAR camera via @capacitor/camera using DataUrl
+ * (resized to max 1400px JPEG ~150KB so it transfers reliably with zero WebView fetch quirks).
+ * Falls back cleanly to BridgeWebChromeClient `<input capture="environment">` if needed.
  */
 export async function captureNativeReceiptPhoto(): Promise<CameraCaptureResult> {
   try {
     const photo = await Camera.getPhoto({
       source: CameraSource.Camera,
-      resultType: CameraResultType.Uri,
-      quality: 84,
-      width: 1600,
+      direction: CameraDirection.Rear,
+      resultType: CameraResultType.DataUrl,
+      quality: 80,
+      width: 1400,
       correctOrientation: true,
       saveToGallery: false,
       allowEditing: false,
@@ -44,21 +44,22 @@ export async function captureNativeReceiptPhoto(): Promise<CameraCaptureResult> 
     const mimeType = format === 'png' ? 'image/png' : 'image/jpeg';
     const fileName = `receipt_${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.${ext}`;
 
-    if (photo.webPath) {
-      const response = await fetch(photo.webPath);
-      const blob = await response.blob();
-      const file = new File([blob], fileName, { type: blob.type || mimeType });
-      return { file };
-    }
-
-    if (photo.base64String) {
-      const cleanBase64 = photo.base64String.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+    const rawData = photo.dataUrl || photo.base64String;
+    if (rawData) {
+      const cleanBase64 = rawData.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
       const byteChars = atob(cleanBase64);
       const bytes = new Uint8Array(byteChars.length);
       for (let i = 0; i < byteChars.length; i++) {
         bytes[i] = byteChars.charCodeAt(i);
       }
       const file = new File([bytes], fileName, { type: mimeType });
+      return { file };
+    }
+
+    if (photo.webPath) {
+      const response = await fetch(photo.webPath);
+      const blob = await response.blob();
+      const file = new File([blob], fileName, { type: blob.type || mimeType });
       return { file };
     }
 
@@ -74,7 +75,6 @@ export async function captureNativeReceiptPhoto(): Promise<CameraCaptureResult> 
         error: 'カメラの利用権限が許可されていません。端末の設定 → アプリ → KAKUTEI からカメラ権限を許可してください。',
       };
     }
-    // Any other device/OEM plugin quirk: fall back cleanly to Capacitor BridgeWebChromeClient capture input
     console.warn('Capacitor Camera plugin fallback triggered:', rawMsg);
     return {
       file: null,

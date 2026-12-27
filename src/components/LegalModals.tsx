@@ -8,6 +8,7 @@ import {
   CheckCircle,
   BookOpen,
   Scale,
+  ArrowLeft,
 } from 'lucide-react';
 import { AppLanguage } from '../types';
 import { useI18n } from '../i18n/translations';
@@ -475,11 +476,14 @@ export const LegalModal: React.FC<LegalModalProps> = ({
 interface AoShiroModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onBack?: () => void;
 }
 
-export const AoShiroModal: React.FC<AoShiroModalProps> = ({ isOpen, onClose }) => {
+export const AoShiroModal: React.FC<AoShiroModalProps> = ({ isOpen, onClose, onBack }) => {
   const { lang, t } = useI18n();
   const copy = AOSHIRO_COPY[lang];
+  const backLabel =
+    lang === 'en' ? 'Back to Settings' : lang === 'ko' ? '설정으로 돌아가기' : lang === 'zh' ? '返回设置' : '設定に戻る';
 
   return (
     <AnimatePresence>
@@ -489,7 +493,7 @@ export const AoShiroModal: React.FC<AoShiroModalProps> = ({ isOpen, onClose }) =
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
-          onClick={onClose}
+          onClick={onBack || onClose}
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
         >
           <motion.div
@@ -500,10 +504,21 @@ export const AoShiroModal: React.FC<AoShiroModalProps> = ({ isOpen, onClose }) =
             onClick={(e) => e.stopPropagation()}
             className="app-surface rounded-2xl max-w-3xl w-full p-5 sm:p-6 shadow-2xl border relative my-6"
           >
-            <div className="flex items-start justify-between gap-3 border-b border-[var(--app-border)] pb-4 mb-4">
-              <div className="flex items-center gap-3">
+            <div className="flex items-start justify-between gap-2 border-b border-[var(--app-border)] pb-4 mb-4">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {onBack && (
+                  <button
+                    type="button"
+                    onClick={onBack}
+                    className="min-w-[38px] min-h-[38px] px-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)] hover:bg-[var(--app-surface-muted)] text-xs font-semibold text-[var(--app-text)] inline-flex items-center justify-center gap-1 shrink-0 tap-scale cursor-pointer"
+                    aria-label={backLabel}
+                  >
+                    <ArrowLeft className="w-4 h-4 shrink-0" />
+                    <span className="hidden sm:inline">{backLabel}</span>
+                  </button>
+                )}
                 <div
-                  className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl border flex items-center justify-center shrink-0"
                   style={{
                     backgroundColor: 'var(--app-ochre-bg)',
                     borderColor: 'var(--app-ochre-border)',
@@ -512,11 +527,11 @@ export const AoShiroModal: React.FC<AoShiroModalProps> = ({ isOpen, onClose }) =
                 >
                   <Award className="w-5 h-5" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <span className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--app-ochre)' }}>
                     {copy.kicker}
                   </span>
-                  <h3 className="text-base sm:text-lg font-bold text-[var(--app-text)] mt-0.5 tracking-tight">
+                  <h3 className="text-sm sm:text-lg font-bold text-[var(--app-text)] mt-0.5 tracking-tight">
                     {copy.heading}
                   </h3>
                 </div>
@@ -524,7 +539,7 @@ export const AoShiroModal: React.FC<AoShiroModalProps> = ({ isOpen, onClose }) =
               <button
                 type="button"
                 onClick={onClose}
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[var(--app-text-muted)] hover:text-[var(--app-text)] rounded-xl hover:bg-[var(--app-surface-muted)] cursor-pointer"
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center text-[var(--app-text-muted)] hover:text-[var(--app-text)] rounded-xl hover:bg-[var(--app-surface-muted)] cursor-pointer shrink-0"
                 aria-label={t.aoShiroCloseBtn}
               >
                 <X className="w-5 h-5" />
@@ -638,11 +653,25 @@ export const AoShiroModal: React.FC<AoShiroModalProps> = ({ isOpen, onClose }) =
               </div>
             </div>
 
-            <div className="mt-5 pt-4 border-t border-[var(--app-border)] flex justify-end">
+            <div className="mt-5 pt-4 border-t border-[var(--app-border)] flex flex-col-reverse sm:flex-row justify-end gap-2">
+              {onBack && (
+                <button
+                  type="button"
+                  onClick={onBack}
+                  className="w-full sm:w-auto min-h-[46px] px-5 bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-text)] font-semibold text-sm rounded-xl inline-flex items-center justify-center gap-1.5 tap-scale cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4 shrink-0" />
+                  <span>{backLabel}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onClose}
-                className="w-full sm:w-auto min-h-[46px] px-6 bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-text)] font-semibold text-sm rounded-xl tap-scale cursor-pointer"
+                className={`w-full sm:w-auto min-h-[46px] px-6 font-semibold text-sm rounded-xl tap-scale cursor-pointer ${
+                  onBack
+                    ? 'border border-[var(--app-border-strong)] bg-[var(--app-surface)] hover:bg-[var(--app-surface-muted)] text-[var(--app-text-secondary)]'
+                    : 'bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-text)]'
+                }`}
               >
                 {t.aoShiroCloseBtn}
               </button>

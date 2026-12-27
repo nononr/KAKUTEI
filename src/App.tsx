@@ -315,6 +315,8 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
   const [showDisclaimerModal, setShowDisclaimerModal] = useState(false);
   const [legalModalTab, setLegalModalTab] = useState<'terms' | 'disclaimer' | 'privacy'>('disclaimer');
   const [showAoShiroModal, setShowAoShiroModal] = useState(false);
+  const [returnToSettingsAfterAoShiro, setReturnToSettingsAfterAoShiro] = useState(false);
+  const [lastCapturedDoc, setLastCapturedDoc] = useState<StoredDocument | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const documentFileInputRef = useRef<HTMLInputElement>(null);
@@ -1032,31 +1034,29 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
             : `${(prepared.sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
         const isPdf = lowerName.endsWith('.pdf');
 
-        // AIサーバー未接続のテストAPKでは、撮影したレシート画像をエラーにせずそのまま証憑保管庫へ保存して手入力へつなぐ
+        // AIサーバー未接続のテストAPKでは、撮影したレシート画像をエラーにせずそのまま証憑保管庫へ保存し、撮影プレビューを表示する
         if (!isAiBackendAvailable()) {
-          setStoredDocs((prev) => [
-            {
-              id: `doc-${Date.now()}`,
-              fileName,
-              fileType: isPdf ? 'pdf' : 'image',
-              fileSizeText: storedSizeText,
-              uploadedAt: nowStr,
-              fileData: prepared.sizeBytes < 10 * 1024 * 1024 ? prepared.dataUrl : undefined,
-              parsedEntriesCount: 0,
-              note:
-                lang === 'ja'
-                  ? `${isPdf ? 'PDF書類' : 'レシート撮影画像'}（証憑保管庫へ保存済${prepared.wasCompressed ? '・最適化済' : ''}）`
-                  : `${isPdf ? 'PDF' : 'Receipt photo'} (Saved)`,
-            },
-            ...prev,
-          ]);
+          const savedDoc: StoredDocument = {
+            id: `doc-${Date.now()}`,
+            fileName,
+            fileType: isPdf ? 'pdf' : 'image',
+            fileSizeText: storedSizeText,
+            uploadedAt: nowStr,
+            fileData: prepared.sizeBytes < 10 * 1024 * 1024 ? prepared.dataUrl : undefined,
+            parsedEntriesCount: 0,
+            note:
+              lang === 'ja'
+                ? `${isPdf ? 'PDF書類' : 'レシート撮影画像'}（証憑保管庫へ保存済${prepared.wasCompressed ? '・最適化済' : ''}）`
+                : `${isPdf ? 'PDF' : 'Receipt photo'} (Saved)`,
+          };
+          setStoredDocs((prev) => [savedDoc, ...prev]);
+          setLastCapturedDoc(savedDoc);
           playFeedback('success');
           const msg =
             lang === 'en'
-              ? `Saved "${fileName}" to Documents. AI auto-journaling activates once the AI server is connected.`
-              : `レシートを証憑保管庫に保存しました！（スマホ版でのAI自動仕訳はAIサーバー連携後に有効になります）`;
-          showToast(msg, 'info');
-          setQuickSheetMode('manual');
+              ? `Saved "${fileName}" to Documents! You can enter the journal right below the photo.`
+              : `レシートを証憑保管庫に保存しました！写真を見ながらこのまま記帳できます。`;
+          showToast(msg, 'success');
           return;
         }
 
@@ -1084,28 +1084,27 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
 
         if (data?.quota) setAiQuota(data.quota);
         if (!res || !res.ok || !data?.success) {
-          // AI解析に失敗しても、撮影したレシート画像自体は必ず証憑保管庫へ残す
-          setStoredDocs((prev) => [
-            {
-              id: `doc-${Date.now()}`,
-              fileName,
-              fileType: isPdf ? 'pdf' : 'image',
-              fileSizeText: storedSizeText,
-              uploadedAt: nowStr,
-              fileData: prepared.sizeBytes < 10 * 1024 * 1024 ? prepared.dataUrl : undefined,
-              parsedEntriesCount: 0,
-              note:
-                lang === 'ja'
-                  ? `${isPdf ? 'PDF書類' : 'レシート画像'}（保管済・AI未解析）`
-                  : `${isPdf ? 'PDF' : 'Image'} (Saved)`,
-            },
-            ...prev,
-          ]);
+          // AI解析に失敗しても、撮影したレシート画像自体は必ず証憑保管庫へ残してプレビュー表示する
+          const savedDoc: StoredDocument = {
+            id: `doc-${Date.now()}`,
+            fileName,
+            fileType: isPdf ? 'pdf' : 'image',
+            fileSizeText: storedSizeText,
+            uploadedAt: nowStr,
+            fileData: prepared.sizeBytes < 10 * 1024 * 1024 ? prepared.dataUrl : undefined,
+            parsedEntriesCount: 0,
+            note:
+              lang === 'ja'
+                ? `${isPdf ? 'PDF書類' : 'レシート画像'}（保管済・AI未解析）`
+                : `${isPdf ? 'PDF' : 'Image'} (Saved)`,
+          };
+          setStoredDocs((prev) => [savedDoc, ...prev]);
+          setLastCapturedDoc(savedDoc);
           throw new Error(
             data?.error ||
               (lang === 'en'
                 ? 'Saved the photo to Documents, but AI analysis could not connect. You can enter it manually.'
-                : 'レシート画像は証憑保管庫に保存しましたが、AI解析サーバーに接続できませんでした。手入力で記帳できます。')
+                : 'レシート画像は証憑保管庫に保存しましたが、AI解析サーバーに接続できませんでした。写真を見ながら手入力できます。')
           );
         }
 
@@ -2096,7 +2095,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -12, scale: 0.96 }}
               transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-              className="fixed top-[calc(env(safe-area-inset-top,0px)+58px)] right-3 left-3 sm:left-auto sm:right-4 z-50 flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl app-surface border shadow-xl sm:max-w-sm"
+              className="fixed top-[calc(env(safe-area-inset-top,0px)+58px)] right-3 left-3 sm:left-auto sm:right-4 z-[90] flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl app-surface border shadow-xl sm:max-w-sm"
             >
               {toast.type === 'success' && <CheckCircle className="w-4 h-4 text-[var(--app-sage)] shrink-0" />}
               {toast.type === 'info' && <Sparkles className="w-4 h-4 text-[var(--app-ochre)] shrink-0" />}
@@ -2115,7 +2114,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 16, scale: 0.96 }}
               transition={{ duration: 0.22, ease: 'easeOut' }}
-              className="fixed bottom-[calc(env(safe-area-inset-bottom,0px)+76px)] md:bottom-6 inset-x-3 md:left-1/2 md:right-auto md:-translate-x-1/2 z-50 md:w-full md:max-w-md"
+              className="fixed bottom-[calc(env(safe-area-inset-bottom,0px)+76px)] md:bottom-6 inset-x-3 md:left-1/2 md:right-auto md:-translate-x-1/2 z-[90] md:w-full md:max-w-md"
               role="status"
               aria-live="polite"
             >
@@ -4022,6 +4021,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           onClose={() => {
             setQuickSheetOpen(false);
             setEditingEntry(null);
+            setLastCapturedDoc(null);
           }}
           onRegisterEntry={registerJournalEntry}
           onUpdateEntry={handleUpdateEntry}
@@ -4032,6 +4032,13 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           isFileLoading={isFileLoading}
           parsedFileName={parsedFileName}
           fileParseError={fileParseError}
+          lastCapturedDoc={lastCapturedDoc}
+          onClearCapturedDoc={() => setLastCapturedDoc(null)}
+          onOpenDocumentsVault={() => {
+            setQuickSheetOpen(false);
+            setLastCapturedDoc(null);
+            setActiveTab('documents');
+          }}
           aiQuota={aiQuota}
           onQuotaUpdate={setAiQuota}
           onNotify={showToast}
@@ -4112,7 +4119,10 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           onJsonBackup={triggerJsonBackup}
           onTriggerDocUpload={() => documentFileInputRef.current?.click()}
           onTriggerJsonImport={() => fileInputRef.current?.click()}
-          onOpenAoShiro={() => setShowAoShiroModal(true)}
+          onOpenAoShiro={() => {
+            setReturnToSettingsAfterAoShiro(true);
+            setShowAoShiroModal(true);
+          }}
           onResetDefault={resetToDefault}
           onClearAllEntries={handleClearAllEntries}
           hasSampleEntries={hasSampleEntries}
@@ -4150,7 +4160,25 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           onChangeTab={setLegalModalTab}
         />
 
-        <AoShiroModal isOpen={showAoShiroModal} onClose={() => setShowAoShiroModal(false)} />
+        <AoShiroModal
+          isOpen={showAoShiroModal}
+          onClose={() => {
+            setShowAoShiroModal(false);
+            setReturnToSettingsAfterAoShiro(false);
+          }}
+          onBack={
+            returnToSettingsAfterAoShiro
+              ? () => {
+                  playFeedback('tap');
+                  setShowAoShiroModal(false);
+                  setReturnToSettingsAfterAoShiro(false);
+                  setTimeout(() => {
+                    setShowSettingsSheet(true);
+                  }, 100);
+                }
+              : undefined
+          }
+        />
 
         {/* Printable Report for PDF Export */}
         <PrintableReport

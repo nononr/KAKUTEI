@@ -14,10 +14,12 @@ import {
   Percent,
   Trash2,
   Camera,
+  FolderArchive,
 } from 'lucide-react';
-import { ACCOUNT_LIST, JournalEntry } from '../types';
+import { ACCOUNT_LIST, JournalEntry, StoredDocument } from '../types';
 import { playFeedback } from '../utils/soundEngine';
 import { apiUrl, aiRequestHeaders, isAiBackendAvailable, AiQuotaStatus } from '../utils/api';
+import { parseLocalJournalText } from '../utils/localJournalParser';
 import { useI18n } from '../i18n/translations';
 
 export type QuickEntryMode = 'manual' | 'ai' | 'file';
@@ -29,6 +31,7 @@ export interface AiSuggestionDraft {
   amount: number;
   description: string;
   explanation: string;
+  isOfflineLocal?: boolean;
 }
 
 interface QuickEntrySheetProps {
@@ -54,6 +57,9 @@ interface QuickEntrySheetProps {
   isFileLoading: boolean;
   parsedFileName: string | null;
   fileParseError: string | null;
+  lastCapturedDoc?: StoredDocument | null;
+  onClearCapturedDoc?: () => void;
+  onOpenDocumentsVault?: () => void;
   aiQuota?: AiQuotaStatus | null;
   onQuotaUpdate?: (quota: AiQuotaStatus) => void;
   onNotify: (msg: string, type?: 'success' | 'info' | 'error') => void;
@@ -73,6 +79,9 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
   isFileLoading,
   parsedFileName,
   fileParseError,
+  lastCapturedDoc = null,
+  onClearCapturedDoc,
+  onOpenDocumentsVault,
   aiQuota = null,
   onQuotaUpdate,
   onNotify,
@@ -247,19 +256,27 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
   const handleAiAnalyze = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!prompt.trim()) return;
+    const todayStr = new Date().toISOString().split('T')[0];
+
+    // テストAPK・オフライン環境でもエラーにせず、端末内スマート解析で即座に仕訳候補を生成する
     if (!isAiBackendAvailable()) {
-      const msg =
+      playFeedback('success');
+      setAiError(null);
+      const localDraft = parseLocalJournalText(prompt, todayStr, lang);
+      setAiDraft(localDraft);
+      onNotify(
         lang === 'en'
-          ? 'AI server is not connected in this test build yet. Manual entry works unlimitedly offline.'
+          ? 'Created journal draft on-device!'
           : lang === 'ko'
-            ? '이 테스트 빌드에는 AI 서버가 아직 연결되지 않았습니다. 수동 입력 탭에서 제한 없이 기장할 수 있습니다.'
+            ? '기기 내 자동 분석으로 분개 초안을 생성했습니다!'
             : lang === 'zh'
-              ? '当前测试版尚未连接 AI 服务器，您可以在手动记账标签页无限次离线记账。'
-              : 'このテスト版APKにはAIサーバーが未接続のため、AI解析は準備中です。手入力タブから無制限に記帳できます。';
-      setAiError(msg);
-      onNotify(msg, 'info');
+              ? '已在本地自动生成分录草稿！'
+              : '文章から仕訳案を自動作成しました！',
+        'info'
+      );
       return;
     }
+
     setIsAiLoading(true);
     setAiError(null);
     setAiDraft(null);
@@ -271,31 +288,42 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
         headers: aiRequestHeaders(),
         body: JSON.stringify({
           prompt,
-          currentDate: new Date().toISOString().split('T')[0],
+          currentDate: todayStr,
           language: lang,
         }),
       });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
-        throw new Error(
-          lang === 'en'
-            ? 'Could not reach the AI server. Please check your connection or use manual entry.'
-            : 'AIサーバーに接続できませんでした。通信環境をご確認いただくか、手入力をご利用ください。'
-        );
+        throw new Error('non-json');
       }
       const data = await res.json();
       if (data?.quota && onQuotaUpdate) {
         onQuotaUpdate(data.quota);
       }
       if (!res.ok || !data.success) {
-        throw new Error(data.error || t.contactErrGeneric);
+        if (res.status === 429) {
+          throw new Error(data.error || t.contactErrGeneric);
+        }
+        throw new Error('fallback');
       }
       setAiDraft(data.journal);
       onNotify(t.qeAiDraftHeader, 'info');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : t.contactErrGeneric;
-      setAiError(msg);
-      onNotify(msg, 'error');
+      const raw = err instanceof Error ? err.message : '';
+      // 回数上限（429）以外は端末内スマート解析へフォールバックしてエラーにしない
+      if (raw && raw !== 'non-json' && raw !== 'fallback' && !/Failed to fetch|NetworkError/i.test(raw)) {
+        setAiError(raw);
+        onNotify(raw, 'error');
+      } else {
+        const localDraft = parseLocalJournalText(prompt, todayStr, lang);
+        setAiDraft(localDraft);
+        onNotify(
+          lang === 'en'
+            ? 'Created journal draft offline!'
+            : 'オフライン自動解析で仕訳案を作成しました！',
+          'info'
+        );
+      }
     } finally {
       setIsAiLoading(false);
     }
@@ -567,6 +595,39 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
                               ? `借方与贷方均为同一科目「${accountName(debitAccount)}」，请核对。`
                               : `借方と貸方が同じ「${accountName(debitAccount)}」になっています。必要に応じてご確認ください。`}
                       </span>
+                    </div>
+                  )}
+
+                  {!editingEntry && lastCapturedDoc && (
+                    <div className="rounded-2xl border border-[var(--app-sage-border)] bg-[var(--app-sage-bg)] p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold flex items-center gap-1.5" style={{ color: 'var(--app-sage)' }}>
+                          <CheckCircle className="w-4 h-4 shrink-0" />
+                          <span>
+                            {lang === 'en' ? 'Captured receipt saved to Vault' : '撮影したレシート（証憑保管庫に保存済）'}
+                          </span>
+                        </span>
+                        {onClearCapturedDoc && (
+                          <button
+                            type="button"
+                            onClick={onClearCapturedDoc}
+                            className="text-[11px] font-semibold text-[var(--app-text-muted)] hover:text-[var(--app-text)] cursor-pointer"
+                          >
+                            {lang === 'en' ? 'Hide' : '閉じる'}
+                          </button>
+                        )}
+                      </div>
+                      {lastCapturedDoc.fileData && lastCapturedDoc.fileType === 'image' && (
+                        <img
+                          src={lastCapturedDoc.fileData}
+                          alt={lastCapturedDoc.fileName}
+                          className="w-full max-h-[200px] object-contain rounded-xl bg-black/5 border border-[var(--app-border)]"
+                        />
+                      )}
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--app-text-muted)]">
+                        <span className="truncate font-mono">{lastCapturedDoc.fileName}</span>
+                        <span className="shrink-0 font-mono">{lastCapturedDoc.fileSizeText}</span>
+                      </div>
                     </div>
                   )}
 
@@ -1056,6 +1117,76 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
                         {lang === 'en' ? 'Manual (Free)' : lang === 'ko' ? '수동 기장' : lang === 'zh' ? '手动记账' : '手動記帳へ'}
                       </button>
                     )}
+                  </div>
+                )}
+
+                {lastCapturedDoc && !isFileLoading && (
+                  <div className="rounded-2xl border border-[var(--app-sage-border)] bg-[var(--app-sage-bg)] p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <CheckCircle className="w-4.5 h-4.5 shrink-0" style={{ color: 'var(--app-sage)' }} />
+                        <div className="min-w-0">
+                          <div className="text-xs sm:text-sm font-bold" style={{ color: 'var(--app-sage)' }}>
+                            {lang === 'en'
+                              ? 'Receipt saved to Vault!'
+                              : lang === 'ko'
+                                ? '영수증을 증빙 보관함에 저장했습니다!'
+                                : lang === 'zh'
+                                  ? '收据照片已保存到凭证库！'
+                                  : 'レシートを証憑保管庫に保存しました！'}
+                          </div>
+                          <div className="text-[11px] text-[var(--app-text-muted)] truncate font-mono">
+                            {lastCapturedDoc.fileName} ({lastCapturedDoc.fileSizeText})
+                          </div>
+                        </div>
+                      </div>
+                      {onClearCapturedDoc && (
+                        <button
+                          type="button"
+                          onClick={onClearCapturedDoc}
+                          className="text-[11px] font-semibold text-[var(--app-text-muted)] hover:text-[var(--app-text)] cursor-pointer shrink-0"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    {lastCapturedDoc.fileData && lastCapturedDoc.fileType === 'image' && (
+                      <img
+                        src={lastCapturedDoc.fileData}
+                        alt={lastCapturedDoc.fileName}
+                        className="w-full max-h-[220px] object-contain rounded-xl bg-black/5 border border-[var(--app-border)]"
+                      />
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playFeedback('tap');
+                          setMode('manual');
+                        }}
+                        className="min-h-[44px] px-3.5 rounded-xl bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-text)] font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 tap-scale cursor-pointer"
+                      >
+                        <Edit3 className="w-4 h-4 shrink-0" />
+                        <span>
+                          {lang === 'en' ? 'Enter Journal Looking at Photo' : 'この写真を見ながら記帳する'}
+                        </span>
+                      </button>
+                      {onOpenDocumentsVault && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playFeedback('tap');
+                            onOpenDocumentsVault();
+                          }}
+                          className="min-h-[44px] px-3.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] hover:bg-[var(--app-surface-muted)] text-[var(--app-text)] font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 tap-scale cursor-pointer"
+                        >
+                          <FolderArchive className="w-4 h-4 shrink-0" />
+                          <span>{lang === 'en' ? 'View in Documents' : '証憑保管庫で確認'}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
 
