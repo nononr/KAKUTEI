@@ -4,26 +4,48 @@ import { ACCOUNT_LIST, AppLanguage } from '../types';
 import { ParsedFileEntryDraft } from '../components/FileReviewModal';
 import { parseLocalJournalText } from './localJournalParser';
 
+export interface OcrPageResult {
+  pageNumber: number;
+  text: string;
+  lines: string[];
+}
+
+export interface NativeOcrResult {
+  text: string;
+  lines: string[];
+  pages?: OcrPageResult[];
+  totalPages?: number;
+  scannedPages?: number;
+}
+
+export interface SpreadsheetParseResult {
+  entries: ParsedFileEntryDraft[];
+  sheetCount: number;
+  truncated: boolean;
+}
+
 interface ReceiptOcrPluginInterface {
-  recognizeImageBase64(options: { base64: string }): Promise<{ text: string; lines: string[] }>;
-  recognizePdfBase64(options: { base64: string }): Promise<{ text: string; lines: string[] }>;
+  recognizeImageBase64(options: { base64: string }): Promise<NativeOcrResult>;
+  recognizePdfBase64(options: { base64: string; maxPages?: number }): Promise<NativeOcrResult>;
 }
 
 const ReceiptOcr = registerPlugin<ReceiptOcrPluginInterface>('ReceiptOcr');
 const VALID_ACCOUNT_NAMES = new Set(ACCOUNT_LIST.map((a) => a.name));
+export const MAX_SPREADSHEET_ROWS = 2000;
+export const MAX_PDF_OCR_PAGES = 30;
 
 /**
- * Runs Google ML Kit Japanese OCR natively on Android for receipt photos and PDFs.
+ * Runs Google ML Kit Japanese OCR natively on Android for receipt photos and multi-page PDFs.
  * Returns null on web browsers (where server Gemini AI handles OCR).
  */
 export async function runNativeReceiptOcr(
   base64: string,
   isPdf: boolean
-): Promise<{ text: string; lines: string[] } | null> {
+): Promise<NativeOcrResult | null> {
   try {
     if (!Capacitor.isNativePlatform()) return null;
     if (isPdf) {
-      return await ReceiptOcr.recognizePdfBase64({ base64 });
+      return await ReceiptOcr.recognizePdfBase64({ base64, maxPages: MAX_PDF_OCR_PAGES });
     }
     return await ReceiptOcr.recognizeImageBase64({ base64 });
   } catch (err) {
@@ -114,25 +136,28 @@ function parseYenNumber(raw: string): number {
 
 /**
  * Extracts journal drafts directly from an Excel (.xlsx/.xls) or CSV workbook on-device.
- * Supports bank CSVs, credit card statements, KAKUTEI exports, and general expense tables.
+ * Reads ALL sheets (no sheet cap) and up to 2,000 rows per file.
  */
-export function parseLocalSpreadsheetEntries(
+export function parseLocalSpreadsheetWorkbook(
   workbook: XLSX.WorkBook,
   fileName: string,
   todayStr: string,
   lang: AppLanguage = 'ja'
-): ParsedFileEntryDraft[] {
+): SpreadsheetParseResult {
   const results: ParsedFileEntryDraft[] = [];
   const lowerFile = fileName.toLowerCase();
   const isCardStatement = /card|credit|rakuten|smbc|amex|jcb|visa|クレカ|カード/.test(lowerFile);
+  let nonEmptySheets = 0;
+  let truncated = false;
 
   for (const sheetName of workbook.SheetNames) {
     const sheet = workbook.Sheets[sheetName];
     if (!sheet) continue;
     const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, defval: '' });
     if (!rows || rows.length === 0) continue;
+    nonEmptySheets++;
 
-    // Detect header row within first 5 rows
+    // Detect header row within first 15 rows (Japanese bank/card exports often have title rows on top)
     let headerIdx = -1;
     let dateCol = -1;
     let descCol = -1;
@@ -142,7 +167,7 @@ export function parseLocalSpreadsheetEntries(
     let debitAccCol = -1;
     let creditAccCol = -1;
 
-    for (let r = 0; r < Math.min(5, rows.length); r++) {
+    for (let r = 0; r < Math.min(15, rows.length); r++) {
       const cells = (rows[r] || []).map((c) => normalizeFullWidth(String(c || '')).trim().toLowerCase());
       const joined = cells.join(' ');
       if (!/(日付|利用日|取引日|年月日|date|金額|出金|入金|摘要|内容|利用店|取引先|amount|description)/.test(joined)) {
@@ -162,7 +187,11 @@ export function parseLocalSpreadsheetEntries(
     }
 
     const startRow = headerIdx >= 0 ? headerIdx + 1 : 0;
-    for (let r = startRow; r < rows.length && results.length < 150; r++) {
+    for (let r = startRow; r < rows.length; r++) {
+      if (results.length >= MAX_SPREADSHEET_ROWS) {
+        truncated = true;
+        break;
+      }
       const rawRow = (rows[r] || []).map((c) => String(c ?? '').trim());
       if (rawRow.every((c) => !c)) continue;
 
@@ -204,7 +233,6 @@ export function parseLocalSpreadsheetEntries(
         if (rawAmtStr.startsWith('+') && !isCardStatement) isInflow = true;
       }
       if (amount === 0) {
-        // Fallback: pick first plausible positive yen number not equal to a year
         for (let c = 0; c < rawRow.length; c++) {
           if (c === dateCol) continue;
           const val = parseYenNumber(rawRow[c] || '');
@@ -232,7 +260,7 @@ export function parseLocalSpreadsheetEntries(
       }
       if (!desc) desc = `${sheetName} #${r + 1}`;
 
-      // 4. Accounts (respect explicit valid account columns first, else run smart Japanese classifier)
+      // 4. Accounts
       const explicitDebit = debitAccCol >= 0 ? (rawRow[debitAccCol] || '').trim() : '';
       const explicitCredit = creditAccCol >= 0 ? (rawRow[creditAccCol] || '').trim() : '';
 
@@ -270,6 +298,7 @@ export function parseLocalSpreadsheetEntries(
         explanation,
       });
     }
+    if (truncated) break;
   }
 
   if (results.length === 0) {
@@ -288,26 +317,135 @@ export function parseLocalSpreadsheetEntries(
     });
   }
 
-  return results;
+  return {
+    entries: results,
+    sheetCount: Math.max(1, nonEmptySheets),
+    truncated,
+  };
+}
+
+export function parseLocalSpreadsheetEntries(
+  workbook: XLSX.WorkBook,
+  fileName: string,
+  todayStr: string,
+  lang: AppLanguage = 'ja'
+): ParsedFileEntryDraft[] {
+  return parseLocalSpreadsheetWorkbook(workbook, fileName, todayStr, lang).entries;
+}
+
+const cleanForAmount = (s: string) =>
+  s
+    .replace(/T\d{12,13}/gi, ' ')
+    .replace(/(?:TEL|FAX|電話|〒)[\s:：]*[\d-]{6,15}/gi, ' ')
+    .replace(/0\d{1,4}-\d{2,4}-\d{3,4}/g, ' ')
+    .replace(/\d{3}-\d{4}/g, ' ')
+    .replace(/20\d{2}\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}日?/g, ' ')
+    .replace(/(?:令和|R)\s*\d{1,2}\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}日?/gi, ' ')
+    .replace(/(?<!\d)\d{1,2}\s*[/月]\s*\d{1,2}日?(?!\d)/g, ' ')
+    .replace(/\d{1,2}:\d{2}(?::\d{2})?/g, ' ')
+    .replace(/\d+(?:\.\d+)?\s*%/g, ' ');
+
+const extractAmountsFromLine = (line: string): number[] => {
+  const cleaned = cleanForAmount(line);
+  const matches = cleaned.match(/(?:¥\s*)?\d{1,3}(?:,\d{3})+(?:\s*円)?|(?:¥\s*)\d+(?:\s*円)?|\d+\s*円/g);
+  const out: number[] = [];
+  if (matches) {
+    for (const m of matches) {
+      const val = parseYenNumber(m);
+      if (val >= 10 && val <= 100000000) out.push(val);
+    }
+  }
+  if (out.length === 0) {
+    const bare = cleaned.match(/\b\d{2,8}\b/g);
+    if (bare) {
+      for (const m of bare) {
+        const val = parseInt(m, 10);
+        if (val >= 50 && val <= 100000000 && !(val >= 2020 && val <= 2035)) out.push(val);
+      }
+    }
+  }
+  return out;
+};
+
+/**
+ * Detects multi-row credit card / bank statement pages (2+ distinct dated transaction rows).
+ */
+function extractStatementRowsFromPage(
+  lines: string[],
+  fileName: string,
+  todayStr: string,
+  lang: AppLanguage,
+  pageNumber?: number
+): ParsedFileEntryDraft[] {
+  const summarySkipRe = /(合計|小計|総計|お支払金額|請求総額|ご請求額|繰越|残高|利用可能額|引落日|お振替日|発行日|作成日|ご利用期間|明細一覧|ページ|page\s*\d+)/i;
+  const isCardDoc = /card|credit|rakuten|smbc|amex|jcb|visa|クレカ|カード|ご利用明細/i.test(
+    `${fileName} ${lines.slice(0, 12).join(' ')}`
+  );
+  const rows: ParsedFileEntryDraft[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (summarySkipRe.test(line)) continue;
+    const rowDate = parseJapaneseDateString(line, todayStr);
+    if (!rowDate) continue;
+
+    let amounts = extractAmountsFromLine(line);
+    let descSource = line;
+
+    // ML Kit sometimes places the yen amount on the immediately following line for table layouts
+    if (amounts.length === 0 && i + 1 < lines.length && !parseJapaneseDateString(lines[i + 1], todayStr) && !summarySkipRe.test(lines[i + 1])) {
+      const nextAmounts = extractAmountsFromLine(lines[i + 1]);
+      if (nextAmounts.length > 0) {
+        amounts = nextAmounts;
+        descSource = `${line} ${lines[i + 1]}`;
+        i += 1;
+      }
+    }
+    if (amounts.length === 0) continue;
+
+    // Pick transaction amount (typically the first or largest non-balance amount on the line)
+    const amount = amounts[0];
+    if (amount < 10) continue;
+
+    const cleanedDesc = cleanForAmount(descSource)
+      .replace(/(?:¥\s*)?\d{1,3}(?:,\d{3})+(?:\s*円)?|(?:¥\s*)\d+(?:\s*円)?|\d+\s*円/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!cleanedDesc || cleanedDesc.length < 2) continue;
+
+    const isInflow = /(入金|振込入金|配当|売上|預入|お預り)/.test(cleanedDesc);
+    const hintSuffix = isCardDoc ? ' クレカ' : isInflow ? ' 入金 売上' : ' 銀行';
+    const classified = parseLocalJournalText(`${rowDate} ${cleanedDesc} ${amount}円${hintSuffix}`, rowDate, lang);
+
+    const pageTag = pageNumber ? (lang === 'en' ? ` (p.${pageNumber})` : `（${pageNumber}ページ目）`) : '';
+    rows.push({
+      selected: true,
+      date: rowDate,
+      debitAccount: isInflow ? '普通預金' : classified.debitAccount,
+      debitAmount: amount,
+      creditAccount: isInflow ? '売上' : classified.creditAccount,
+      creditAmount: amount,
+      description: cleanedDesc.slice(0, 56),
+      explanation: `${classified.explanation}${pageTag}`,
+    });
+  }
+
+  return rows;
 }
 
 /**
- * Extracts a clean journal entry draft from Japanese receipt / invoice OCR text (Android ML Kit).
- * Always returns at least 1 editable draft so FileReviewModal opens immediately with zero dead ends.
+ * Extracts a single receipt / invoice draft from one page's OCR lines.
  */
-export function parseOcrTextToJournalDrafts(
-  rawText: string,
-  rawLines: string[],
+function parseSingleReceiptFromLines(
+  normalizedText: string,
+  lines: string[],
   fileName: string,
   todayStr: string,
-  lang: AppLanguage = 'ja',
-  isPdf: boolean = false
-): ParsedFileEntryDraft[] {
-  const normalizedText = normalizeFullWidth(rawText || '');
-  const lines = (rawLines && rawLines.length > 0 ? rawLines : normalizedText.split(/\r?\n/))
-    .map((l) => normalizeFullWidth(l).trim())
-    .filter(Boolean);
-
+  lang: AppLanguage,
+  isPdf: boolean,
+  pageNumber?: number
+): ParsedFileEntryDraft {
   // 1. Extract date (scan lines in order)
   let extractedDate: string | null = null;
   for (const line of lines) {
@@ -321,40 +459,6 @@ export function parseOcrTextToJournalDrafts(
     extractedDate = parseJapaneseDateString(normalizedText, todayStr) || todayStr;
   }
 
-  // Helper to strip noise (phone numbers, zip codes, invoice reg T-numbers, dates, percentages)
-  const cleanForAmount = (s: string) =>
-    s
-      .replace(/T\d{12,13}/gi, ' ')
-      .replace(/(?:TEL|FAX|電話|〒)[\s:：]*[\d-]{6,15}/gi, ' ')
-      .replace(/0\d{1,4}-\d{2,4}-\d{3,4}/g, ' ')
-      .replace(/\d{3}-\d{4}/g, ' ')
-      .replace(/20\d{2}\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}日?/g, ' ')
-      .replace(/(?:令和|R)\s*\d{1,2}\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}日?/gi, ' ')
-      .replace(/\d{1,2}:\d{2}(?::\d{2})?/g, ' ')
-      .replace(/\d+(?:\.\d+)?\s*%/g, ' ');
-
-  const extractAmountsFromLine = (line: string): number[] => {
-    const cleaned = cleanForAmount(line);
-    const matches = cleaned.match(/(?:¥\s*)?\d{1,3}(?:,\d{3})+(?:\s*円)?|(?:¥\s*)\d+(?:\s*円)?|\d+\s*円/g);
-    const out: number[] = [];
-    if (matches) {
-      for (const m of matches) {
-        const val = parseYenNumber(m);
-        if (val >= 10 && val <= 100000000) out.push(val);
-      }
-    }
-    if (out.length === 0) {
-      const bare = cleaned.match(/\b\d{2,8}\b/g);
-      if (bare) {
-        for (const m of bare) {
-          const val = parseInt(m, 10);
-          if (val >= 50 && val <= 100000000 && !(val >= 2020 && val <= 2035)) out.push(val);
-        }
-      }
-    }
-    return out;
-  };
-
   // 2. Prioritize TOTAL lines on Japanese receipts / invoices
   let totalAmount = 0;
   const totalKeywordRe = /(合計|ご請求|請求金額|領収金額|お買上|お買い上げ|税込合計|お支払|支払合計|クレジット|電子マネー|total|amount\s*due|grand\s*total)/i;
@@ -364,7 +468,6 @@ export function parseOcrTextToJournalDrafts(
     const line = lines[i];
     if (totalKeywordRe.test(line) && !excludeTotalRe.test(line)) {
       let candidates = extractAmountsFromLine(line);
-      // On many Japanese receipts, "合計" is on line i and "¥1,280" is on line i+1!
       if (candidates.length === 0 && i + 1 < lines.length && !excludeTotalRe.test(lines[i + 1])) {
         candidates = extractAmountsFromLine(lines[i + 1]);
       }
@@ -412,30 +515,101 @@ export function parseOcrTextToJournalDrafts(
   const combinedForClassify = `${vendorName} ${normalizedText.slice(0, 600)} ${totalAmount > 0 ? `${totalAmount}円` : ''}`;
   const classified = parseLocalJournalText(combinedForClassify, extractedDate, lang);
 
-  // Detect invoice revenue vs expense (if PDF says 請求書 issued by user or clearly expense)
-  const baseTitle = vendorName || fileName.replace(/\.[^.]+$/, '');
+  const pageSuffix = pageNumber ? ` P.${pageNumber}` : '';
+  const baseTitle = vendorName || `${fileName.replace(/\.[^.]+$/, '')}${pageSuffix}`;
   const taxSuffix = has10Tax && !has8Tax ? '（10%対象）' : has8Tax && !has10Tax ? '（軽減8%対象）' : '';
   const description = `${baseTitle}${taxSuffix}`.slice(0, 56);
 
+  const pageNote = pageNumber ? (lang === 'en' ? ` (Page ${pageNumber})` : `（${pageNumber}ページ目）`) : '';
   const ocrExplanation =
     totalAmount > 0
       ? lang === 'en'
-        ? `Auto-read from ${isPdf ? 'PDF' : 'receipt photo'} via on-device OCR. Verify date, amount, and accounts before registering.`
-        : `${isPdf ? 'PDF' : 'レシート写真'}から端末内OCRで日付・金額・店名を自動読み取りしました。内容を確認して登録してください。`
+        ? `Auto-read from ${isPdf ? 'PDF' : 'receipt photo'}${pageNote} via on-device OCR. Verify date, amount, and accounts before registering.`
+        : `${isPdf ? 'PDF' : 'レシート写真'}${pageNote}から端末内OCRで日付・金額・店名を自動読み取りしました。内容を確認して登録してください。`
       : lang === 'en'
-        ? `Saved ${isPdf ? 'PDF' : 'receipt photo'}. Could not read total clearly — please enter the amount below while checking the image.`
-        : `${isPdf ? 'PDF' : 'レシート写真'}を保存しました。金額が読み取れなかったため、画像を見ながら金額を入力して登録してください。`;
+        ? `Saved ${isPdf ? 'PDF' : 'receipt photo'}${pageNote}. Could not read total clearly — please enter the amount below while checking the image.`
+        : `${isPdf ? 'PDF' : 'レシート写真'}${pageNote}を保存しました。金額が読み取れなかったため、画像を見ながら金額を入力して登録してください。`;
 
-  return [
-    {
-      selected: true,
-      date: extractedDate,
-      debitAccount: classified.debitAccount,
-      debitAmount: totalAmount,
-      creditAccount: classified.creditAccount,
-      creditAmount: totalAmount,
-      description,
-      explanation: ocrExplanation,
-    },
-  ];
+  return {
+    selected: true,
+    date: extractedDate,
+    debitAccount: classified.debitAccount,
+    debitAmount: totalAmount,
+    creditAccount: classified.creditAccount,
+    creditAmount: totalAmount,
+    description,
+    explanation: ocrExplanation,
+  };
+}
+
+/**
+ * Extracts journal entry drafts from Japanese receipt / single- or multi-page PDF OCR text (Android ML Kit).
+ * - Multi-page receipt bundles: creates 1 draft per receipt page
+ * - Multi-page card/bank statement PDFs: extracts all dated transaction rows across all scanned pages
+ * - Always returns at least 1 editable draft so FileReviewModal opens immediately with zero dead ends.
+ */
+export function parseOcrTextToJournalDrafts(
+  rawText: string,
+  rawLines: string[],
+  fileName: string,
+  todayStr: string,
+  lang: AppLanguage = 'ja',
+  isPdf: boolean = false,
+  pages?: OcrPageResult[]
+): ParsedFileEntryDraft[] {
+  const MAX_OCR_DRAFTS = 500;
+
+  // Multi-page PDF handling (e.g. bundled receipts/invoices OR multi-page bank/card statements)
+  if (isPdf && pages && pages.length > 1) {
+    const multiDrafts: ParsedFileEntryDraft[] = [];
+    const seenSinglePageKeys = new Set<string>();
+
+    for (const page of pages) {
+      if (multiDrafts.length >= MAX_OCR_DRAFTS) break;
+      const normPageText = normalizeFullWidth(page.text || '');
+      const pageLines = (page.lines && page.lines.length > 0 ? page.lines : normPageText.split(/\r?\n/))
+        .map((l) => normalizeFullWidth(l).trim())
+        .filter(Boolean);
+      if (pageLines.length === 0) continue;
+
+      // Check if this page is a multi-row statement (2+ dated transaction rows)
+      const statementRows = extractStatementRowsFromPage(pageLines, fileName, todayStr, lang, page.pageNumber);
+      if (statementRows.length >= 2) {
+        for (const row of statementRows) {
+          if (multiDrafts.length >= MAX_OCR_DRAFTS) break;
+          multiDrafts.push(row);
+        }
+        continue;
+      }
+
+      // Otherwise treat page as a receipt/invoice page
+      const draft = parseSingleReceiptFromLines(normPageText, pageLines, fileName, todayStr, lang, true, page.pageNumber);
+      if (draft.debitAmount > 0) {
+        // Avoid duplicating identical grand total repeated across continuation pages of one invoice
+        const dedupeKey = `${draft.date}|${draft.debitAmount}|${draft.description}`;
+        if (!seenSinglePageKeys.has(dedupeKey)) {
+          seenSinglePageKeys.add(dedupeKey);
+          multiDrafts.push(draft);
+        }
+      }
+    }
+
+    if (multiDrafts.length > 0) {
+      return multiDrafts;
+    }
+  }
+
+  // Single-page PDF or photo
+  const normalizedText = normalizeFullWidth(rawText || '');
+  const lines = (rawLines && rawLines.length > 0 ? rawLines : normalizedText.split(/\r?\n/))
+    .map((l) => normalizeFullWidth(l).trim())
+    .filter(Boolean);
+
+  // If a single-page PDF or statement photo has 3+ distinct dated rows, extract all rows
+  const singlePageStatementRows = extractStatementRowsFromPage(lines, fileName, todayStr, lang);
+  if (singlePageStatementRows.length >= 3) {
+    return singlePageStatementRows.slice(0, MAX_OCR_DRAFTS);
+  }
+
+  return [parseSingleReceiptFromLines(normalizedText, lines, fileName, todayStr, lang, isPdf)];
 }

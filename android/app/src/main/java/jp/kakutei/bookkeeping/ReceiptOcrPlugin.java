@@ -86,6 +86,8 @@ public class ReceiptOcrPlugin extends Plugin {
         }
     }
 
+    private static final int MAX_PDF_PAGES = 30;
+
     @PluginMethod
     public void recognizePdfBase64(PluginCall call) {
         String rawBase64 = call.getString("base64");
@@ -93,6 +95,8 @@ public class ReceiptOcrPlugin extends Plugin {
             call.reject("Missing base64 PDF payload");
             return;
         }
+        int requestedMax = call.getInt("maxPages", MAX_PDF_PAGES);
+        int maxPages = Math.max(1, Math.min(requestedMax, MAX_PDF_PAGES));
 
         File tempPdf = null;
         ParcelFileDescriptor pfd = null;
@@ -108,54 +112,65 @@ public class ReceiptOcrPlugin extends Plugin {
 
             pfd = ParcelFileDescriptor.open(tempPdf, ParcelFileDescriptor.MODE_READ_ONLY);
             renderer = new PdfRenderer(pfd);
-            int pageCount = renderer.getPageCount();
-            if (pageCount <= 0) {
+            int totalPages = renderer.getPageCount();
+            if (totalPages <= 0) {
+                closePdfResources(renderer, pfd, tempPdf);
                 call.reject("PDF has no pages");
                 return;
             }
 
-            // Render first page (and second if present) at crisp ~2x resolution onto white background
-            int pagesToScan = Math.min(pageCount, 2);
-            List<Bitmap> renderedPages = new ArrayList<>();
-            for (int i = 0; i < pagesToScan; i++) {
-                PdfRenderer.Page page = renderer.openPage(i);
-                int targetW = Math.min(1800, Math.max(1000, page.getWidth() * 2));
-                int targetH = Math.max(1, Math.round((float) page.getHeight() * ((float) targetW / Math.max(1, page.getWidth()))));
-                Bitmap bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888);
-                Canvas canvas = new Canvas(bmp);
-                canvas.drawColor(Color.WHITE);
-                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                page.close();
-                renderedPages.add(bmp);
-            }
-
-            renderer.close();
-            renderer = null;
-            pfd.close();
-            pfd = null;
-            if (tempPdf.exists()) tempPdf.delete();
-
-            processBitmapsSequentially(renderedPages, 0, new StringBuilder(), new ArrayList<>(), call);
+            int pagesToScan = Math.min(totalPages, maxPages);
+            // Stream 1 page at a time so multi-page PDFs (up to 30 pages) never trigger OutOfMemoryError
+            processPdfPageSequentially(
+                renderer,
+                pfd,
+                tempPdf,
+                0,
+                pagesToScan,
+                totalPages,
+                new StringBuilder(),
+                new ArrayList<>(),
+                new JSArray(),
+                call
+            );
         } catch (Exception e) {
-            try {
-                if (renderer != null) renderer.close();
-                if (pfd != null) pfd.close();
-                if (tempPdf != null && tempPdf.exists()) tempPdf.delete();
-            } catch (Exception ignored) {
-                // ignore cleanup errors
-            }
+            closePdfResources(renderer, pfd, tempPdf);
             call.reject("PDF OCR failed: " + e.getMessage(), e);
         }
     }
 
-    private void processBitmapsSequentially(
-        List<Bitmap> bitmaps,
-        int index,
+    private void closePdfResources(PdfRenderer renderer, ParcelFileDescriptor pfd, File tempPdf) {
+        try {
+            if (renderer != null) renderer.close();
+        } catch (Exception ignored) {
+            // ignore
+        }
+        try {
+            if (pfd != null) pfd.close();
+        } catch (Exception ignored) {
+            // ignore
+        }
+        try {
+            if (tempPdf != null && tempPdf.exists()) tempPdf.delete();
+        } catch (Exception ignored) {
+            // ignore
+        }
+    }
+
+    private void processPdfPageSequentially(
+        PdfRenderer renderer,
+        ParcelFileDescriptor pfd,
+        File tempPdf,
+        int pageIndex,
+        int pagesToScan,
+        int totalPages,
         StringBuilder fullText,
         List<String> allLines,
+        JSArray pagesArr,
         PluginCall call
     ) {
-        if (index >= bitmaps.size()) {
+        if (pageIndex >= pagesToScan) {
+            closePdfResources(renderer, pfd, tempPdf);
             JSObject ret = new JSObject();
             ret.put("text", fullText.toString().trim());
             JSArray linesArr = new JSArray();
@@ -163,36 +178,77 @@ public class ReceiptOcrPlugin extends Plugin {
                 linesArr.put(line);
             }
             ret.put("lines", linesArr);
+            ret.put("pages", pagesArr);
+            ret.put("totalPages", totalPages);
+            ret.put("scannedPages", pagesToScan);
             call.resolve(ret);
             return;
         }
 
-        Bitmap bmp = bitmaps.get(index);
-        InputImage image = InputImage.fromBitmap(bmp, 0);
+        Bitmap bmp = null;
+        try {
+            PdfRenderer.Page page = renderer.openPage(pageIndex);
+            // Use higher resolution for 1-3 page receipts/invoices, balanced resolution for long multi-page PDFs
+            int maxWidth = pagesToScan <= 3 ? 1800 : 1400;
+            int targetW = Math.min(maxWidth, Math.max(1000, page.getWidth() * 2));
+            int targetH = Math.max(1, Math.round((float) page.getHeight() * ((float) targetW / Math.max(1, page.getWidth()))));
+            bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bmp);
+            canvas.drawColor(Color.WHITE);
+            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+            page.close();
+        } catch (Exception e) {
+            if (bmp != null && !bmp.isRecycled()) bmp.recycle();
+            closePdfResources(renderer, pfd, tempPdf);
+            call.reject("PDF page render failed on page " + (pageIndex + 1) + ": " + e.getMessage(), e);
+            return;
+        }
+
+        final Bitmap pageBitmap = bmp;
+        InputImage image = InputImage.fromBitmap(pageBitmap, 0);
         getRecognizer()
             .process(image)
             .addOnSuccessListener(visionText -> {
-                if (fullText.length() > 0) fullText.append("\n");
-                fullText.append(visionText.getText());
+                String pageText = visionText.getText() != null ? visionText.getText().trim() : "";
+                if (!pageText.isEmpty()) {
+                    if (fullText.length() > 0) fullText.append("\n\n");
+                    fullText.append(pageText);
+                }
+                JSArray pageLinesArr = new JSArray();
                 for (Text.TextBlock block : visionText.getTextBlocks()) {
                     for (Text.Line line : block.getLines()) {
                         String lineText = line.getText();
                         if (lineText != null && !lineText.trim().isEmpty()) {
-                            allLines.add(lineText.trim());
+                            String trimmed = lineText.trim();
+                            allLines.add(trimmed);
+                            pageLinesArr.put(trimmed);
                         }
                     }
                 }
-                bmp.recycle();
-                processBitmapsSequentially(bitmaps, index + 1, fullText, allLines, call);
+                JSObject pageObj = new JSObject();
+                pageObj.put("pageNumber", pageIndex + 1);
+                pageObj.put("text", pageText);
+                pageObj.put("lines", pageLinesArr);
+                pagesArr.put(pageObj);
+
+                if (!pageBitmap.isRecycled()) pageBitmap.recycle();
+                processPdfPageSequentially(
+                    renderer,
+                    pfd,
+                    tempPdf,
+                    pageIndex + 1,
+                    pagesToScan,
+                    totalPages,
+                    fullText,
+                    allLines,
+                    pagesArr,
+                    call
+                );
             })
             .addOnFailureListener(e -> {
-                for (int i = index; i < bitmaps.size(); i++) {
-                    Bitmap remaining = bitmaps.get(i);
-                    if (remaining != null && !remaining.isRecycled()) {
-                        remaining.recycle();
-                    }
-                }
-                call.reject("PDF page OCR failed: " + e.getMessage(), e);
+                if (!pageBitmap.isRecycled()) pageBitmap.recycle();
+                closePdfResources(renderer, pfd, tempPdf);
+                call.reject("PDF page OCR failed on page " + (pageIndex + 1) + ": " + e.getMessage(), e);
             });
     }
 

@@ -59,8 +59,10 @@ import { loadStoredDocuments, saveStoredDocuments, prepareDocumentPayload } from
 import { captureNativeReceiptPhoto, isNativeCameraSupported } from './utils/cameraCapture';
 import {
   runNativeReceiptOcr,
-  parseLocalSpreadsheetEntries,
+  parseLocalSpreadsheetWorkbook,
   parseOcrTextToJournalDrafts,
+  MAX_SPREADSHEET_ROWS,
+  MAX_PDF_OCR_PAGES,
 } from './utils/localDocumentParser';
 import { SettingsSheet } from './components/SettingsSheet';
 import { TrashSheet, isTrashExpired } from './components/TrashSheet';
@@ -958,7 +960,17 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
 
         const todayIso = new Date().toISOString().split('T')[0];
 
-        const openSpreadsheetDrafts = (mapped: ParsedFileEntryDraft[], sourceLabel: string) => {
+        const openSpreadsheetDrafts = (
+          mapped: ParsedFileEntryDraft[],
+          sourceLabel: string,
+          meta?: { sheetCount?: number; truncated?: boolean }
+        ) => {
+          const sheetInfo =
+            meta?.sheetCount && meta.sheetCount > 1
+              ? lang === 'ja'
+                ? `・全${meta.sheetCount}シート`
+                : ` · ${meta.sheetCount} sheets`
+              : '';
           setStoredDocs((prev) => [
             {
               id: `doc-${Date.now()}`,
@@ -969,22 +981,35 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
               parsedEntriesCount: mapped.length,
               note:
                 lang === 'ja'
-                  ? `表計算ファイル${sourceLabel}（${mapped.length}件抽出）`
-                  : `Excel/CSV (${mapped.length})`,
+                  ? `表計算ファイル${sourceLabel}（${mapped.length}件抽出${sheetInfo}）`
+                  : `Excel/CSV (${mapped.length}${sheetInfo})`,
             },
             ...prev,
           ]);
+          setLastCapturedDoc(null);
           setParsedFileEntries(mapped);
           setParsedFilePreview({ fileType: 'spreadsheet' });
           setQuickSheetOpen(false);
           setShowFileModal(true);
           playFeedback('success');
-          showToast(extractedToast(fileName, mapped.length), 'success');
+          if (meta?.truncated) {
+            showToast(
+              lang === 'en'
+                ? `Extracted first ${MAX_SPREADSHEET_ROWS.toLocaleString()} rows from "${fileName}"${sheetInfo}.`
+                : `「${fileName}」${sheetInfo}から先頭 ${MAX_SPREADSHEET_ROWS.toLocaleString()} 件の仕訳を抽出しました（上限）。`,
+              'info'
+            );
+          } else {
+            showToast(extractedToast(fileName, mapped.length), 'success');
+          }
         };
 
         if (!isAiBackendAvailable()) {
-          const localMapped = parseLocalSpreadsheetEntries(workbook, fileName, todayIso, userSettings.language);
-          openSpreadsheetDrafts(localMapped, '自動解析');
+          const parsedBook = parseLocalSpreadsheetWorkbook(workbook, fileName, todayIso, userSettings.language);
+          openSpreadsheetDrafts(parsedBook.entries, '自動解析', {
+            sheetCount: parsedBook.sheetCount,
+            truncated: parsedBook.truncated,
+          });
           return;
         }
 
@@ -1011,8 +1036,11 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
         if (data?.quota) setAiQuota(data.quota);
         if (!res || !res.ok || !data?.success) {
           // サーバー不通・オフラインでも端末内Excel/CSV解析で即座に仕訳確認画面を開く
-          const localMapped = parseLocalSpreadsheetEntries(workbook, fileName, todayIso, userSettings.language);
-          openSpreadsheetDrafts(localMapped, 'オフライン解析');
+          const parsedBook = parseLocalSpreadsheetWorkbook(workbook, fileName, todayIso, userSettings.language);
+          openSpreadsheetDrafts(parsedBook.entries, 'オフライン解析', {
+            sheetCount: parsedBook.sheetCount,
+            truncated: parsedBook.truncated,
+          });
           return;
         }
 
@@ -1026,7 +1054,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           description: item.description,
           explanation: item.explanation,
         }));
-        openSpreadsheetDrafts(mapped, 'AI解析');
+        openSpreadsheetDrafts(mapped, 'AI解析', { sheetCount: workbook.SheetNames.length });
       } else {
         const todayIso = new Date().toISOString().split('T')[0];
         const prepared = await prepareDocumentPayload(file, lowerName);
@@ -1045,9 +1073,19 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
             fileName,
             todayIso,
             userSettings.language,
-            isPdf
+            isPdf,
+            ocrResult?.pages
           );
           const hasAmount = drafts.some((d) => d.debitAmount > 0);
+          const totalPages = ocrResult?.totalPages || (ocrResult?.pages?.length ?? 1);
+          const scannedPages = ocrResult?.scannedPages || (ocrResult?.pages?.length ?? 1);
+          const pdfTruncated = isPdf && totalPages > scannedPages;
+          const pageLabelJa =
+            isPdf && totalPages > 1
+              ? pdfTruncated
+                ? `・全${totalPages}ページ中${scannedPages}ページ解析`
+                : `・全${totalPages}ページ解析`
+              : '';
           const savedDoc: StoredDocument = {
             id: `doc-${Date.now()}`,
             fileName,
@@ -1058,11 +1096,12 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
             parsedEntriesCount: drafts.length,
             note:
               lang === 'ja'
-                ? `${isPdf ? 'PDF書類' : 'レシート画像'}（端末OCR ${hasAmount ? `${drafts.length}件抽出` : '保管済'}${prepared.wasCompressed ? '・最適化済' : ''}）`
-                : `${isPdf ? 'PDF' : 'Receipt photo'} (OCR ${drafts.length})`,
+                ? `${isPdf ? 'PDF書類' : 'レシート画像'}（端末OCR ${hasAmount ? `${drafts.length}件抽出` : '保管済'}${pageLabelJa}${prepared.wasCompressed ? '・最適化済' : ''}）`
+                : `${isPdf ? 'PDF' : 'Receipt photo'} (OCR ${drafts.length}${isPdf && totalPages > 1 ? ` · ${scannedPages}/${totalPages}p` : ''})`,
           };
           setStoredDocs((prev) => [savedDoc, ...prev]);
-          setLastCapturedDoc(savedDoc);
+          // 仕訳確認モーダルへ直接遷移するため、＋画面側に古い写真カードを残さない
+          setLastCapturedDoc(null);
           setParsedFileEntries(drafts);
           setParsedFilePreview({
             dataUrl: safeDataUrl,
@@ -1071,17 +1110,26 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           setQuickSheetOpen(false);
           setShowFileModal(true);
           playFeedback('success');
-          showToast(
-            hasAmount
-              ? extractedToast(fileName, drafts.length)
-              : lang === 'en'
-                ? `Saved "${fileName}" — please verify the amount below to register.`
-                : `「${fileName}」を読み込みました。金額を確認して登録してください。`,
-            hasAmount ? 'success' : 'info'
-          );
+          if (pdfTruncated) {
+            showToast(
+              lang === 'en'
+                ? `Scanned first ${scannedPages} of ${totalPages} pages (max ${MAX_PDF_OCR_PAGES}) and extracted ${drafts.length} draft(s).`
+                : `全${totalPages}ページ中、先頭${scannedPages}ページを解析し ${drafts.length} 件の仕訳を抽出しました。`,
+              'info'
+            );
+          } else {
+            showToast(
+              hasAmount
+                ? extractedToast(fileName, drafts.length)
+                : lang === 'en'
+                  ? `Saved "${fileName}" — please verify the amount below to register.`
+                  : `「${fileName}」を読み込みました。金額を確認して登録してください。`,
+              hasAmount ? 'success' : 'info'
+            );
+          }
         };
 
-        // テストAPK（AIサーバー未接続）では、Android ML Kit 日本語OCR（写真・PDF両対応）で仕訳案を自動生成して確認画面を開く
+        // テストAPK（AIサーバー未接続）では、Android ML Kit 日本語OCR（写真・複数ページPDF両対応）で仕訳案を自動生成して確認画面を開く
         if (!isAiBackendAvailable()) {
           await runOnDeviceOcrAndOpenReview();
           return;
@@ -1141,7 +1189,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
               : `${isPdf ? 'PDF' : 'Image'} (AI ${mapped.length})`,
         };
         setStoredDocs((prev) => [savedDoc, ...prev]);
-        setLastCapturedDoc(savedDoc);
+        setLastCapturedDoc(null);
         setParsedFileEntries(mapped);
         setParsedFilePreview({
           dataUrl: safeDataUrl,
@@ -1224,6 +1272,8 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
     setEntries((prev) => [...newJournalEntries, ...prev]);
     setShowFileModal(false);
     setParsedFileEntries(null);
+    setParsedFilePreview(null);
+    setLastCapturedDoc(null);
     setActiveTab('journal');
     const msg =
       lang === 'en'
@@ -1621,6 +1671,8 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
 
   const openQuickSheet = (mode: QuickEntryMode = 'manual', entryToEdit: JournalEntry | null = null) => {
     playFeedback('sheetOpen');
+    setLastCapturedDoc(null);
+    setFileParseError(null);
     setEditingEntry(entryToEdit);
     setQuickSheetMode(mode);
     setQuickSheetOpen(true);
