@@ -24,8 +24,10 @@ import {
   BarChart3,
   AlertTriangle,
   ShieldCheck,
+  Percent,
+  CreditCard,
 } from 'lucide-react';
-import { AppTheme, ResetBackupSnapshot, UserSettings } from '../types';
+import { AppTheme, ApportionmentRules, ResetBackupSnapshot, UserSettings } from '../types';
 import { playFeedback } from '../utils/soundEngine';
 import { LANGUAGE_OPTIONS, useI18n } from '../i18n/translations';
 
@@ -363,6 +365,243 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                         />
                       </span>
                     </button>
+                  </div>
+                </div>
+              </section>
+
+              {/* セクション2.8: クレカ明細・家事按分ルール */}
+              <section className="space-y-3">
+                <h3 className="text-xs font-semibold tracking-wider text-[var(--app-text-muted)] px-1 flex items-center gap-1.5">
+                  <Percent className="w-3.5 h-3.5" />
+                  <span>
+                    {settings.language === 'en'
+                      ? 'Credit Card & Apportionment Rules'
+                      : settings.language === 'ko'
+                        ? '카드 명세서 · 가사안분 규칙'
+                        : settings.language === 'zh'
+                          ? '信用卡明细与家事分摊规则'
+                          : 'クレカ明細・家事按分ルール'}
+                  </span>
+                </h3>
+
+                <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)] divide-y divide-[var(--app-border)] overflow-hidden">
+                  {/* 私用・経費外の自動チェックOFF */}
+                  <div className="flex items-center justify-between gap-4 px-4 py-3 min-h-[56px]">
+                    <div className="min-w-0">
+                      <div className="text-sm sm:text-base font-medium text-[var(--app-text)] leading-snug">
+                        {settings.language === 'en'
+                          ? 'Auto-uncheck private expenses'
+                          : settings.language === 'ko'
+                            ? '사적·비경비 항목 자동 체크 해제'
+                            : settings.language === 'zh'
+                              ? '自动取消勾选私人非费用项'
+                              : '私用・経費外を自動でチェックOFF'}
+                      </div>
+                      <div className="text-xs text-[var(--app-text-muted)]">
+                        {settings.language === 'en'
+                          ? 'Auto-exclude supermarkets, clinics, streaming, etc. in review screen'
+                          : 'スーパー・病院・エンタメ・ふるさと納税等を除外候補にします'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.autoExcludePrivateExpenses}
+                      onClick={() => {
+                        onUpdateSettings({
+                          ...settings,
+                          autoExcludePrivateExpenses: !settings.autoExcludePrivateExpenses,
+                        });
+                        playFeedback('tap');
+                      }}
+                      className="min-w-[52px] min-h-[44px] flex items-center justify-end cursor-pointer tap-scale shrink-0"
+                    >
+                      <span
+                        className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors duration-200 ${
+                          settings.autoExcludePrivateExpenses ? 'bg-[var(--app-accent)]' : 'bg-[var(--app-border-strong)]'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-5 w-5 transform rounded-full bg-[var(--app-surface)] shadow-sm transition-transform duration-200 ${
+                            settings.autoExcludePrivateExpenses ? 'translate-x-6' : 'translate-x-1'
+                          }`}
+                        />
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* デフォルトのカード種別 */}
+                  <div className="px-4 py-3.5 space-y-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-[var(--app-text-secondary)]">
+                      <CreditCard className="w-3.5 h-3.5" />
+                      <span>
+                        {settings.language === 'en'
+                          ? 'Default Card Type on Statement Import'
+                          : '明細読み込み時のデフォルトカード種別'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          {
+                            id: 'personal_mixed',
+                            title: settings.language === 'en' ? 'Personal / Mixed' : '個人兼用カード',
+                            sub: settings.language === 'en' ? 'Exclude private · Owner contrib' : '私用は除外・貸方は事業主借',
+                          },
+                          {
+                            id: 'business_dedicated',
+                            title: settings.language === 'en' ? 'Business Dedicated' : '事業専用カード',
+                            sub: settings.language === 'en' ? 'Private → Drawings · Payable' : '私用は事業主貸・貸方は未払金',
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const active = settings.defaultCardMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              onUpdateSettings({ ...settings, defaultCardMode: opt.id });
+                              playFeedback('tap');
+                            }}
+                            className={`text-left px-3 py-2.5 rounded-xl border transition-colors tap-scale cursor-pointer ${
+                              active
+                                ? 'border-[var(--app-accent)] bg-[var(--app-accent)] text-[var(--app-accent-text)] shadow-sm'
+                                : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text)] hover:bg-[var(--app-surface-muted)]'
+                            }`}
+                          >
+                            <div className="text-xs font-bold leading-snug">{opt.title}</div>
+                            <div className={`text-[10px] mt-0.5 leading-tight ${active ? 'opacity-85' : 'text-[var(--app-text-muted)]'}`}>
+                              {opt.sub}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 家事按分ルールのON/OFF */}
+                  <div className="flex items-center justify-between gap-4 px-4 py-3 min-h-[56px]">
+                    <div className="min-w-0">
+                      <div className="text-sm sm:text-base font-medium text-[var(--app-text)] leading-snug">
+                        {settings.language === 'en'
+                          ? 'Auto-apply Business Apportionment (%)'
+                          : '家事按分（事業割合％）を自動適用'}
+                      </div>
+                      <div className="text-xs text-[var(--app-text-muted)]">
+                        {settings.language === 'en'
+                          ? 'Automatically calculate business share for Wi-Fi, mobile, utilities, rent'
+                          : 'スマホ・Wi-Fi・電気代などを設定％で自動計算します'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.apportionmentRules.enabled}
+                      onClick={() => {
+                        onUpdateSettings({
+                          ...settings,
+                          apportionmentRules: {
+                            ...settings.apportionmentRules,
+                            enabled: !settings.apportionmentRules.enabled,
+                          },
+                        });
+                        playFeedback('tap');
+                      }}
+                      className="min-w-[52px] min-h-[44px] flex items-center justify-end cursor-pointer tap-scale shrink-0"
+                    >
+                      <span
+                        className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors duration-200 ${
+                          settings.apportionmentRules.enabled ? 'bg-[var(--app-accent)]' : 'bg-[var(--app-border-strong)]'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-5 w-5 transform rounded-full bg-[var(--app-surface)] shadow-sm transition-transform duration-200 ${
+                            settings.apportionmentRules.enabled ? 'translate-x-6' : 'translate-x-1'
+                          }`}
+                        />
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* 科目別の事業割合（%） */}
+                  <div className={`px-4 py-3.5 space-y-3.5 transition-opacity ${settings.apportionmentRules.enabled ? 'opacity-100' : 'opacity-45 pointer-events-none'}`}>
+                    {(
+                      [
+                        {
+                          key: '通信費' as keyof Omit<ApportionmentRules, 'enabled'>,
+                          label: settings.language === 'en' ? 'Telecom (Mobile / Wi-Fi / ISP)' : '通信費（スマホ・Wi-Fi・ネット）',
+                        },
+                        {
+                          key: '水道光熱費' as keyof Omit<ApportionmentRules, 'enabled'>,
+                          label: settings.language === 'en' ? 'Utilities (Power / Gas / Water)' : '水道光熱費（電気・ガス・水道）',
+                        },
+                        {
+                          key: '地代家賃' as keyof Omit<ApportionmentRules, 'enabled'>,
+                          label: settings.language === 'en' ? 'Home Office Rent' : '地代家賃（自宅兼事務所）',
+                        },
+                        {
+                          key: '旅費交通費' as keyof Omit<ApportionmentRules, 'enabled'>,
+                          label: settings.language === 'en' ? 'Vehicle / Fuel / ETC' : '車両・ガソリン・ETC',
+                        },
+                      ]
+                    ).map((item) => {
+                      const pct = settings.apportionmentRules[item.key];
+                      const updatePct = (val: number) => {
+                        onUpdateSettings({
+                          ...settings,
+                          apportionmentRules: {
+                            ...settings.apportionmentRules,
+                            [item.key]: Math.max(0, Math.min(100, Math.round(val))),
+                          },
+                        });
+                      };
+                      return (
+                        <div key={item.key} className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-[var(--app-text)]">{item.label}</span>
+                            <span className="text-xs font-mono font-bold tabular-nums px-2 py-0.5 rounded-md bg-[var(--app-surface)] border border-[var(--app-border)] text-[var(--app-text)]">
+                              {pct}%
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              step={5}
+                              value={pct}
+                              onChange={(e) => updatePct(Number(e.target.value))}
+                              className="flex-1 accent-[var(--app-accent)] cursor-pointer"
+                            />
+                            <div className="flex items-center gap-1 shrink-0">
+                              {[30, 50, 70, 100].map((preset) => (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() => {
+                                    playFeedback('tap');
+                                    updatePct(preset);
+                                  }}
+                                  className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold border transition-colors cursor-pointer ${
+                                    pct === preset
+                                      ? 'border-[var(--app-accent)] bg-[var(--app-accent)] text-[var(--app-accent-text)]'
+                                      : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text-secondary)] hover:bg-[var(--app-surface-muted)]'
+                                  }`}
+                                >
+                                  {preset}%
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    <p className="text-[11px] text-[var(--app-text-muted)] leading-relaxed pt-1">
+                      {settings.language === 'en'
+                        ? '※ Pure business SaaS/servers (AWS, Adobe, ChatGPT, etc.) stay at 100% automatically. You can also change % per row in the import review screen.'
+                        : '※AWS・Adobe・ChatGPT等の純粋な業務ツールは自動で100%のまま維持されます。読み込み確認画面でも行ごとに％を変更できます。'}
+                    </p>
                   </div>
                 </div>
               </section>

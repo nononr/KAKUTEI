@@ -1,4 +1,4 @@
-import { UserSettings, DEFAULT_USER_SETTINGS } from '../types';
+import { UserSettings, DEFAULT_USER_SETTINGS, DEFAULT_APPORTIONMENT_RULES } from '../types';
 
 // [変更箇所] Web Audio API を使った効果音・触覚フィードバック（navigator.vibrate）エンジン
 // 外部音声ファイル不要で動作し、モバイルブラウザの初回タップ後に AudioContext を resume します。
@@ -19,14 +19,20 @@ let audioCtx: AudioContext | null = null;
 let currentSettings: UserSettings = { ...DEFAULT_USER_SETTINGS };
 let unlockAttached = false;
 
+const clampPct = (v: unknown, fallback: number): number => {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
+  return Math.max(0, Math.min(100, Math.round(v)));
+};
+
 /** localStorage から設定を読み込み */
 export function loadUserSettings(): UserSettings {
   try {
     const raw =
       localStorage.getItem(SETTINGS_STORAGE_KEY) ||
       localStorage.getItem(LEGACY_SETTINGS_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_USER_SETTINGS };
+    if (!raw) return { ...DEFAULT_USER_SETTINGS, apportionmentRules: { ...DEFAULT_APPORTIONMENT_RULES } };
     const parsed = JSON.parse(raw);
+    const rawRules = parsed.apportionmentRules || {};
     const merged: UserSettings = {
       soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : DEFAULT_USER_SETTINGS.soundEnabled,
       soundVolume:
@@ -58,11 +64,26 @@ export function loadUserSettings(): UserSettings {
         typeof parsed.autoYearEndClosing === 'boolean'
           ? parsed.autoYearEndClosing
           : DEFAULT_USER_SETTINGS.autoYearEndClosing,
+      apportionmentRules: {
+        enabled: typeof rawRules.enabled === 'boolean' ? rawRules.enabled : DEFAULT_APPORTIONMENT_RULES.enabled,
+        通信費: clampPct(rawRules.通信費, DEFAULT_APPORTIONMENT_RULES.通信費),
+        水道光熱費: clampPct(rawRules.水道光熱費, DEFAULT_APPORTIONMENT_RULES.水道光熱費),
+        地代家賃: clampPct(rawRules.地代家賃, DEFAULT_APPORTIONMENT_RULES.地代家賃),
+        旅費交通費: clampPct(rawRules.旅費交通費, DEFAULT_APPORTIONMENT_RULES.旅費交通費),
+      },
+      defaultCardMode:
+        parsed.defaultCardMode === 'business_dedicated' || parsed.defaultCardMode === 'personal_mixed'
+          ? parsed.defaultCardMode
+          : DEFAULT_USER_SETTINGS.defaultCardMode,
+      autoExcludePrivateExpenses:
+        typeof parsed.autoExcludePrivateExpenses === 'boolean'
+          ? parsed.autoExcludePrivateExpenses
+          : DEFAULT_USER_SETTINGS.autoExcludePrivateExpenses,
     };
     currentSettings = merged;
     return merged;
   } catch {
-    return { ...DEFAULT_USER_SETTINGS };
+    return { ...DEFAULT_USER_SETTINGS, apportionmentRules: { ...DEFAULT_APPORTIONMENT_RULES } };
   }
 }
 

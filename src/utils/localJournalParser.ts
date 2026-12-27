@@ -188,13 +188,14 @@ export function parseLocalJournalText(
   } else if (
     p.includes('タクシー') || p.includes('電車') || p.includes('バス') || p.includes('suica') || p.includes('pasmo') ||
     p.includes('交通') || p.includes('新幹線') || p.includes('飛行機') || p.includes('ガソリン') || p.includes('駐車') || p.includes('etc') ||
-    p.includes('ホテル') || p.includes('出張') || p.includes('train') || p.includes('taxi')
+    p.includes('ホテル') || p.includes('出張') || p.includes('train') || p.includes('taxi') ||
+    /\bjr\b|jr東|jr西|jr東海|jr九州|メトロ|都営|東急|小田急|京王|西武|東武|阪急|阪神|近鉄|名鉄|eneos|エネオス|出光|コスモ石油|タイムズ/.test(p)
   ) {
     debitAccount = '旅費交通費';
     creditAccount = detectPaymentAccount('現金');
     if (lang === 'ja') explanation = '業務の移動・出張費として「旅費交通費」に計上しました。';
   } else if (
-    p.includes('スタバ') || p.includes('カフェ') || p.includes('コーヒー') || p.includes('喫茶') || p.includes('打合せ') || p.includes('打ち合わせ') || p.includes('会議')
+    p.includes('スタバ') || p.includes('スターバックス') || p.includes('カフェ') || p.includes('コーヒー') || p.includes('ドトール') || p.includes('タリーズ') || p.includes('喫茶') || p.includes('打合せ') || p.includes('打ち合わせ') || p.includes('会議')
   ) {
     debitAccount = '会議費';
     creditAccount = detectPaymentAccount('現金');
@@ -209,18 +210,27 @@ export function parseLocalJournalText(
     debitAccount = '地代家賃';
     creditAccount = detectPaymentAccount('普通預金');
     if (lang === 'ja') explanation = 'オフィス・仕事場の賃料を「地代家賃」に計上しました（自宅兼用の場合は家事按分可能）。';
-  } else if (p.includes('電気') || p.includes('水道') || p.includes('ガス') || p.includes('光熱')) {
+  } else if (
+    p.includes('電気') || p.includes('電力') || p.includes('でんき') || p.includes('tepco') ||
+    p.includes('水道') || p.includes('ガス') || p.includes('光熱')
+  ) {
     debitAccount = '水道光熱費';
     creditAccount = detectPaymentAccount('普通預金');
-    if (lang === 'ja') explanation = '電気・ガス・水道代を「水道光熱費」として計上しました。';
+    if (lang === 'ja') explanation = '電気・ガス・水道代を「水道光熱費」として計上しました（自宅兼用の場合は家事按分可能）。';
   } else if (
     p.includes('スマホ') || p.includes('携帯') || p.includes('ネット') || p.includes('wi-fi') || p.includes('wifi') ||
-    p.includes('通信') || p.includes('サーバー') || p.includes('ドメイン') || p.includes('切手') || p.includes('プロバイダ')
+    p.includes('wimax') || p.includes('通信') || p.includes('サーバー') || p.includes('ドメイン') || p.includes('切手') || p.includes('プロバイダ') ||
+    p.includes('ドコモ') || p.includes('docomo') || p.includes('kddi') || p.includes('ソフトバンク') || p.includes('softbank') ||
+    p.includes('ワイモバイル') || p.includes('ymobile') || p.includes('楽天モバイル') || p.includes('ahamo') || p.includes('povo') || p.includes('linemo') ||
+    p.includes('iijmio') || p.includes('mineo') || p.includes('nuro') || p.includes('フレッツ') || p.includes('ocn') || p.includes('biglobe') ||
+    p.includes('so-net') || p.includes('nifty') || p.includes('ntt') || /\bau\b|au料金|au通信|uqモバイル/.test(p) ||
+    p.includes('aws') || p.includes('google cloud') || p.includes('openai') || p.includes('chatgpt') || p.includes('github') ||
+    p.includes('slack') || p.includes('zoom') || p.includes('notion') || p.includes('adobe') || p.includes('figma') || p.includes('canva')
   ) {
     debitAccount = '通信費';
     creditAccount = detectPaymentAccount('普通預金');
-    if (lang === 'ja') explanation = '通信・回線・サーバー関連費を「通信費」として計上しました。';
-  } else if (p.includes('本') || p.includes('書籍') || p.includes('雑誌') || p.includes('新聞') || p.includes('kindle') || p.includes('図書')) {
+    if (lang === 'ja') explanation = '通信・回線・クラウド関連費を「通信費」として計上しました。';
+  } else if (p.includes('書籍') || p.includes('雑誌') || p.includes('新聞') || p.includes('kindle') || p.includes('図書') || p.includes('書店') || /(?:^|\s|・)本(?:\s|代|を|購入|$)/.test(prompt)) {
     debitAccount = '新聞図書費';
     creditAccount = detectPaymentAccount('現金');
     if (lang === 'ja') explanation = '業務に必要な書籍・資料代を「新聞図書費」として計上しました。';

@@ -39,7 +39,7 @@ import {
   FileSpreadsheet as ExcelIcon,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { JournalEntry, ResetBackupSnapshot, StoredDocument, UserSettings, ACCOUNT_LIST } from './types';
+import { CardSettlementMode, JournalEntry, ResetBackupSnapshot, StoredDocument, UserSettings, ACCOUNT_LIST } from './types';
 import {
   buildBlueReturnBsRows,
   calculateReport,
@@ -64,6 +64,11 @@ import {
   MAX_SPREADSHEET_ROWS,
   MAX_PDF_OCR_PAGES,
 } from './utils/localDocumentParser';
+import {
+  applySmartExpenseRulesToDrafts,
+  stripApportionmentMemo,
+  switchDraftsCardMode,
+} from './utils/smartExpenseRules';
 import { SettingsSheet } from './components/SettingsSheet';
 import { TrashSheet, isTrashExpired } from './components/TrashSheet';
 import { ContactSheet } from './components/ContactSheet';
@@ -328,6 +333,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
   const [showAoShiroModal, setShowAoShiroModal] = useState(false);
   const [returnToSettingsAfterAoShiro, setReturnToSettingsAfterAoShiro] = useState(false);
   const [lastCapturedDoc, setLastCapturedDoc] = useState<StoredDocument | null>(null);
+  const [reviewCardMode, setReviewCardMode] = useState<CardSettlementMode>(userSettings.defaultCardMode);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const documentFileInputRef = useRef<HTMLInputElement>(null);
@@ -960,11 +966,27 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
 
         const todayIso = new Date().toISOString().split('T')[0];
 
+        const applyRulesForImport = (rawDrafts: ParsedFileEntryDraft[], isCardLike: boolean) => {
+          const activeMode = userSettings.defaultCardMode;
+          setReviewCardMode(activeMode);
+          return applySmartExpenseRulesToDrafts(rawDrafts, {
+            apportionmentRules: userSettings.apportionmentRules,
+            cardMode: activeMode,
+            autoExcludePrivate: userSettings.autoExcludePrivateExpenses,
+            lang: userSettings.language,
+            isCardLikeStatement: isCardLike,
+          });
+        };
+
         const openSpreadsheetDrafts = (
-          mapped: ParsedFileEntryDraft[],
+          rawMapped: ParsedFileEntryDraft[],
           sourceLabel: string,
           meta?: { sheetCount?: number; truncated?: boolean }
         ) => {
+          const isCardLike =
+            /card|credit|rakuten|smbc|amex|jcb|visa|クレカ|カード|明細/i.test(fileName) ||
+            rawMapped.some((d) => d.creditAccount === '未払金');
+          const mapped = applyRulesForImport(rawMapped, isCardLike);
           const sheetInfo =
             meta?.sheetCount && meta.sheetCount > 1
               ? lang === 'ja'
@@ -1065,9 +1087,24 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
         const isPdf = lowerName.endsWith('.pdf');
         const safeDataUrl = prepared.sizeBytes < 10 * 1024 * 1024 ? prepared.dataUrl : undefined;
 
+        const applyRulesForDoc = (rawDrafts: ParsedFileEntryDraft[]) => {
+          const isCardLike =
+            /card|credit|rakuten|smbc|amex|jcb|visa|クレカ|カード|明細/i.test(fileName) ||
+            (rawDrafts.length >= 2 && rawDrafts.some((d) => d.creditAccount === '未払金'));
+          const activeMode = userSettings.defaultCardMode;
+          setReviewCardMode(activeMode);
+          return applySmartExpenseRulesToDrafts(rawDrafts, {
+            apportionmentRules: userSettings.apportionmentRules,
+            cardMode: activeMode,
+            autoExcludePrivate: userSettings.autoExcludePrivateExpenses,
+            lang: userSettings.language,
+            isCardLikeStatement: isCardLike,
+          });
+        };
+
         const runOnDeviceOcrAndOpenReview = async () => {
           const ocrResult = await runNativeReceiptOcr(prepared.base64, isPdf);
-          const drafts = parseOcrTextToJournalDrafts(
+          const rawDrafts = parseOcrTextToJournalDrafts(
             ocrResult?.text || '',
             ocrResult?.lines || [],
             fileName,
@@ -1076,6 +1113,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
             isPdf,
             ocrResult?.pages
           );
+          const drafts = applyRulesForDoc(rawDrafts);
           const hasAmount = drafts.some((d) => d.debitAmount > 0);
           const totalPages = ocrResult?.totalPages || (ocrResult?.pages?.length ?? 1);
           const scannedPages = ocrResult?.scannedPages || (ocrResult?.pages?.length ?? 1);
@@ -1164,7 +1202,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           return;
         }
 
-        const mapped: ParsedFileEntryDraft[] = data.entries.map((item: any) => ({
+        const rawMapped: ParsedFileEntryDraft[] = data.entries.map((item: any) => ({
           selected: true,
           date: item.date,
           debitAccount: item.debitAccount,
@@ -1174,6 +1212,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           description: item.description,
           explanation: item.explanation,
         }));
+        const mapped = applyRulesForDoc(rawMapped);
 
         const savedDoc: StoredDocument = {
           id: `doc-${Date.now()}`,
@@ -1257,17 +1296,53 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
       return;
     }
 
-    const newJournalEntries: JournalEntry[] = selectedItems.map((item, index) => ({
-      id: `file-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
-      date: item.date,
-      debitAccount: item.debitAccount,
-      debitAmount: Number(item.debitAmount),
-      creditAccount: item.creditAccount,
-      creditAmount: Number(item.debitAmount),
-      description: item.description || '書類取り込み取引',
-      explanation: item.explanation,
-      isAiGenerated: true,
-    }));
+    const baseTs = Date.now();
+    const newJournalEntries: JournalEntry[] = [];
+    selectedItems.forEach((item, index) => {
+      const businessAmt = Number(item.debitAmount);
+      newJournalEntries.push({
+        id: `file-${baseTs}-${index}-${Math.random().toString(36).slice(2, 6)}`,
+        date: item.date,
+        debitAccount: item.debitAccount,
+        debitAmount: businessAmt,
+        creditAccount: item.creditAccount,
+        creditAmount: businessAmt,
+        description: item.description || '書類取り込み取引',
+        explanation: item.explanation,
+        isAiGenerated: true,
+      });
+
+      // 事業専用カードモードで家事按分（<100%）した行は、残りの私用分を自動で「事業主貸 / 未払金」として記帳し引落残高を完全一致させる
+      if (
+        reviewCardMode === 'business_dedicated' &&
+        typeof item.apportionmentRate === 'number' &&
+        item.apportionmentRate < 100 &&
+        typeof item.originalAmount === 'number' &&
+        item.originalAmount > businessAmt &&
+        item.debitAccount !== '事業主貸'
+      ) {
+        const privateRemainder = item.originalAmount - businessAmt;
+        const privatePct = 100 - item.apportionmentRate;
+        const cleanDesc = stripApportionmentMemo(item.description || '書類取り込み取引');
+        newJournalEntries.push({
+          id: `file-${baseTs}-${index}-priv-${Math.random().toString(36).slice(2, 6)}`,
+          date: item.date,
+          debitAccount: '事業主貸',
+          debitAmount: privateRemainder,
+          creditAccount: item.creditAccount,
+          creditAmount: privateRemainder,
+          description:
+            lang === 'en'
+              ? `${cleanDesc} (Private ${privatePct}%)`
+              : `${cleanDesc}（家事按分・私用分${privatePct}%）`,
+          explanation:
+            lang === 'en'
+              ? `Auto-posted private share (${privatePct}%) so your business card balance matches ¥${item.originalAmount.toLocaleString()}.`
+              : `事業専用カードの引落総額（¥${item.originalAmount.toLocaleString()}）と一致させるため、私用分${privatePct}%を自動で「事業主貸」に計上しました。`,
+          isAiGenerated: true,
+        });
+      }
+    });
 
     setEntries((prev) => [...newJournalEntries, ...prev]);
     setShowFileModal(false);
@@ -4113,10 +4188,35 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           previewDataUrl={parsedFilePreview?.dataUrl}
           previewFileType={parsedFilePreview?.fileType}
           entries={parsedFileEntries}
+          cardMode={reviewCardMode}
+          onChangeCardMode={(nextMode) => {
+            setReviewCardMode(nextMode);
+            setParsedFileEntries((prev) =>
+              prev
+                ? switchDraftsCardMode(
+                    prev,
+                    nextMode,
+                    userSettings.autoExcludePrivateExpenses,
+                    userSettings.language
+                  )
+                : null
+            );
+            showToast(
+              nextMode === 'personal_mixed'
+                ? lang === 'en'
+                  ? 'Switched to Personal/Mixed Card mode (private items unchecked, Owner Contribution).'
+                  : '個人兼用カードモードに切替（私用候補はチェックOFF・貸方は事業主借）'
+                : lang === 'en'
+                  ? 'Switched to Business Card mode (private items → Owner Drawings, Accounts Payable).'
+                  : '事業専用カードモードに切替（私用・按分残りは事業主貸・貸方は未払金）',
+              'info'
+            );
+          }}
           onChangeEntries={setParsedFileEntries}
           onClose={() => {
             setShowFileModal(false);
             setParsedFilePreview(null);
+            setLastCapturedDoc(null);
           }}
           onConfirmBatch={handleBatchRegisterEntries}
           onNotify={showToast}

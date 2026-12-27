@@ -163,6 +163,24 @@ export interface BalanceDiagnostics {
   trialBalanceDiff: number;
 }
 
+export type CardSettlementMode = 'personal_mixed' | 'business_dedicated';
+
+export interface ApportionmentRules {
+  enabled: boolean;
+  通信費: number;
+  水道光熱費: number;
+  地代家賃: number;
+  旅費交通費: number;
+}
+
+export const DEFAULT_APPORTIONMENT_RULES: ApportionmentRules = {
+  enabled: true,
+  通信費: 50,
+  水道光熱費: 30,
+  地代家賃: 30,
+  旅費交通費: 100,
+};
+
 export interface UserSettings {
   soundEnabled: boolean;
   soundVolume: number; // 0.0 - 1.0 (default: 0.28)
@@ -171,6 +189,9 @@ export interface UserSettings {
   language: AppLanguage;
   showIncomeChart: boolean;
   autoYearEndClosing: boolean;
+  apportionmentRules: ApportionmentRules;
+  defaultCardMode: CardSettlementMode;
+  autoExcludePrivateExpenses: boolean;
 }
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
@@ -181,6 +202,9 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   language: 'ja',
   showIncomeChart: true,
   autoYearEndClosing: true,
+  apportionmentRules: { ...DEFAULT_APPORTIONMENT_RULES },
+  defaultCardMode: 'personal_mixed',
+  autoExcludePrivateExpenses: true,
 };
 
 export interface ResetBackupSnapshot {

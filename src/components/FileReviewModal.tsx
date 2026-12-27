@@ -1,9 +1,10 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Table, Percent, Layers, Check } from 'lucide-react';
-import { ACCOUNT_LIST } from '../types';
+import { X, Table, Percent, Layers, Check, CreditCard, ShieldAlert, Sparkles } from 'lucide-react';
+import { ACCOUNT_LIST, CardSettlementMode } from '../types';
 import { playFeedback } from '../utils/soundEngine';
 import { useI18n } from '../i18n/translations';
+import { applyApportionmentRateToDraft, stripApportionmentMemo } from '../utils/smartExpenseRules';
 
 export interface ParsedFileEntryDraft {
   selected: boolean;
@@ -14,6 +15,12 @@ export interface ParsedFileEntryDraft {
   creditAmount: number;
   description: string;
   explanation: string;
+  originalAmount?: number;
+  apportionmentRate?: number;
+  isPrivateCandidate?: boolean;
+  privateReason?: string;
+  originalDebitAccount?: string;
+  originalCreditAccount?: string;
 }
 
 interface FileReviewModalProps {
@@ -22,6 +29,8 @@ interface FileReviewModalProps {
   previewDataUrl?: string | null;
   previewFileType?: 'image' | 'pdf' | 'spreadsheet' | null;
   entries: ParsedFileEntryDraft[] | null;
+  cardMode: CardSettlementMode;
+  onChangeCardMode: (mode: CardSettlementMode) => void;
   onChangeEntries: React.Dispatch<React.SetStateAction<ParsedFileEntryDraft[] | null>>;
   onClose: () => void;
   onConfirmBatch: () => void;
@@ -34,6 +43,8 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
   previewDataUrl = null,
   previewFileType = null,
   entries,
+  cardMode,
+  onChangeCardMode,
   onChangeEntries,
   onClose,
   onConfirmBatch,
@@ -48,6 +59,11 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
   const selectedTotal = entries
     .filter(e => e.selected)
     .reduce((sum, e) => sum + (Number(e.debitAmount) || 0), 0);
+  const privateCount = entries.filter(e => e.isPrivateCandidate).length;
+  const privateExcludedCount = entries.filter(e => e.isPrivateCandidate && !e.selected).length;
+  const apportionedCount = entries.filter(
+    e => e.selected && typeof e.apportionmentRate === 'number' && e.apportionmentRate < 100
+  ).length;
 
   // 税込経理：金額を変えず（現金・預金残高ズレ防止）、内消費税メモを追記
   const appendTaxNoteBatch = (ratePercent: 10 | 8) => {
@@ -128,6 +144,19 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
     onNotify(msg, 'info');
   };
 
+  const uncheckAllPrivateCandidates = () => {
+    playFeedback('tap');
+    onChangeEntries(prev =>
+      prev ? prev.map(item => (item.isPrivateCandidate ? { ...item, selected: false } : item)) : null
+    );
+    onNotify(
+      lang === 'en'
+        ? 'Unchecked all private/non-deductible candidates.'
+        : '私用・経費外候補のチェックを一括で外しました。',
+      'info'
+    );
+  };
+
   return (
     <AnimatePresence>
       {isOpen && (
@@ -173,9 +202,96 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
               </button>
             </div>
 
-            {/* Action Bar */}
-            <div className="bg-[var(--app-surface-subtle)] border-b border-[var(--app-border)] px-5 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0 text-xs">
+            {/* Card Settlement Mode & Smart Filter Banner */}
+            <div className="bg-[var(--app-surface)] border-b border-[var(--app-border)] px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shrink-0 text-xs">
               <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 font-semibold text-[var(--app-text-secondary)]">
+                  <CreditCard className="w-3.5 h-3.5" />
+                  <span>{lang === 'en' ? 'Card Mode:' : '決済カード種別:'}</span>
+                </span>
+                <div className="inline-flex rounded-xl p-0.5 bg-[var(--app-surface-subtle)] border border-[var(--app-border)]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (cardMode !== 'personal_mixed') {
+                        playFeedback('tap');
+                        onChangeCardMode('personal_mixed');
+                      }
+                    }}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                      cardMode === 'personal_mixed'
+                        ? 'bg-[var(--app-accent)] text-[var(--app-accent-text)] shadow-xs'
+                        : 'text-[var(--app-text-secondary)] hover:text-[var(--app-text)]'
+                    }`}
+                  >
+                    {lang === 'en' ? 'Personal/Mixed (Exclude Private)' : '個人兼用（私用除外・事業主借）'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (cardMode !== 'business_dedicated') {
+                        playFeedback('tap');
+                        onChangeCardMode('business_dedicated');
+                      }
+                    }}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                      cardMode === 'business_dedicated'
+                        ? 'bg-[var(--app-accent)] text-[var(--app-accent-text)] shadow-xs'
+                        : 'text-[var(--app-text-secondary)] hover:text-[var(--app-text)]'
+                    }`}
+                  >
+                    {lang === 'en' ? 'Business Card (Drawings · Payable)' : '事業専用（私用は事業主貸・未払金）'}
+                  </button>
+                </div>
+              </div>
+
+              {(privateCount > 0 || apportionedCount > 0) && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {apportionedCount > 0 && (
+                    <span
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border"
+                      style={{
+                        backgroundColor: 'var(--app-sage-bg)',
+                        borderColor: 'var(--app-sage-border)',
+                        color: 'var(--app-sage)',
+                      }}
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>
+                        {lang === 'en'
+                          ? `Apportioned: ${apportionedCount}`
+                          : `家事按分 ${apportionedCount}件適用`}
+                      </span>
+                    </span>
+                  )}
+                  {privateCount > 0 && (
+                    <span
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border"
+                      style={{
+                        backgroundColor: 'var(--app-ochre-bg)',
+                        borderColor: 'var(--app-ochre-border)',
+                        color: 'var(--app-ochre)',
+                      }}
+                    >
+                      <ShieldAlert className="w-3 h-3" />
+                      <span>
+                        {cardMode === 'personal_mixed'
+                          ? lang === 'en'
+                            ? `Private auto-excluded: ${privateExcludedCount}/${privateCount}`
+                            : `私用候補 ${privateExcludedCount}/${privateCount}件を除外中`
+                          : lang === 'en'
+                            ? `Private → Drawings: ${privateCount}`
+                            : `私用候補 ${privateCount}件（事業主貸）`}
+                      </span>
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Action Bar */}
+            <div className="bg-[var(--app-surface-subtle)] border-b border-[var(--app-border)] px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shrink-0 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -183,14 +299,29 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
                     const allSelected = entries.every(e => e.selected);
                     onChangeEntries(prev => (prev ? prev.map(e => ({ ...e, selected: !allSelected })) : null));
                   }}
-                  className="min-h-[38px] px-3 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-[var(--app-text)] font-semibold tap-scale cursor-pointer"
+                  className="min-h-[36px] px-3 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-[var(--app-text)] font-semibold tap-scale cursor-pointer"
                 >
                   {entries.every(e => e.selected) ? t.deselectAllBtn : t.selectAllBtn}
                 </button>
+                {privateCount > 0 && cardMode === 'personal_mixed' && (
+                  <button
+                    type="button"
+                    onClick={uncheckAllPrivateCandidates}
+                    className="min-h-[36px] px-3 rounded-xl border font-semibold inline-flex items-center gap-1 tap-scale cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--app-ochre-bg)',
+                      borderColor: 'var(--app-ochre-border)',
+                      color: 'var(--app-ochre)',
+                    }}
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    <span>{lang === 'en' ? 'Exclude Private' : '私用候補を外す'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => appendTaxNoteBatch(10)}
-                  className="min-h-[38px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text-secondary)] font-semibold inline-flex items-center gap-1.5 tap-scale cursor-pointer"
+                  className="min-h-[36px] px-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text-secondary)] font-semibold inline-flex items-center gap-1 tap-scale cursor-pointer"
                 >
                   <Percent className="w-3.5 h-3.5" />
                   <span>{t.batchTaxMemo10}</span>
@@ -198,7 +329,7 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
                 <button
                   type="button"
                   onClick={() => splitTaxIntoTwoRowsBatch(10)}
-                  className="min-h-[38px] px-3 rounded-xl border font-semibold inline-flex items-center gap-1.5 tap-scale cursor-pointer"
+                  className="min-h-[36px] px-2.5 rounded-xl border font-semibold inline-flex items-center gap-1 tap-scale cursor-pointer"
                   style={{
                     backgroundColor: 'var(--app-sage-bg)',
                     borderColor: 'var(--app-sage-border)',
@@ -211,7 +342,7 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
                 <button
                   type="button"
                   onClick={() => splitTaxIntoTwoRowsBatch(8)}
-                  className="min-h-[38px] px-3 rounded-xl border font-semibold inline-flex items-center gap-1.5 tap-scale cursor-pointer"
+                  className="min-h-[36px] px-2.5 rounded-xl border font-semibold inline-flex items-center gap-1 tap-scale cursor-pointer"
                   style={{
                     backgroundColor: 'var(--app-ochre-bg)',
                     borderColor: 'var(--app-ochre-border)',
@@ -270,115 +401,209 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
               )}
 
               <p className="text-xs text-[var(--app-text-muted)] leading-relaxed">
-                {t.fileModalHint}
+                {lang === 'en'
+                  ? 'Only checked rows are registered. Unchecked private items are skipped. Use 100% / 50% / 30% on any row to adjust business apportionment.'
+                  : '☑ チェックが入っている行だけが帳簿に記帳されます（チェックを外した私用行は記帳されません）。金額下の 100% / 50% / 30% で家事按分も1タップ調整できます。'}
               </p>
 
               <div className="border border-[var(--app-border)] rounded-xl overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse min-w-[720px]">
+                <table className="w-full text-left text-xs border-collapse min-w-[760px]">
                   <thead>
                     <tr className="bg-[var(--app-surface-subtle)] text-[var(--app-text-muted)] font-semibold border-b border-[var(--app-border)]">
                       <th className="py-3 px-3 text-center w-12">{t.selectCol}</th>
                       <th className="py-3 px-2.5 w-36">{t.thDate}</th>
-                      <th className="py-3 px-2.5 w-40">{t.thDebit}</th>
-                      <th className="py-3 px-2.5 w-40">{t.thCredit}</th>
-                      <th className="py-3 px-2.5 w-32 text-right">{t.qeAmountLabel}</th>
+                      <th className="py-3 px-2.5 w-36">{t.thDebit}</th>
+                      <th className="py-3 px-2.5 w-36">{t.thCredit}</th>
+                      <th className="py-3 px-2.5 w-36 text-right">{t.qeAmountLabel}</th>
                       <th className="py-3 px-2.5">{t.thDescription}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--app-border)]">
-                    {entries.map((row, idx) => (
-                      <tr
-                        key={idx}
-                        className={row.selected ? 'bg-[var(--app-surface)]' : 'bg-[var(--app-surface-subtle)] opacity-55'}
-                      >
-                        <td className="py-2.5 px-3 text-center">
-                          <input
-                            type="checkbox"
-                            checked={row.selected}
-                            onChange={(e) => {
-                              const checked = e.target.checked;
-                              onChangeEntries(prev =>
-                                prev ? prev.map((it, i) => (i === idx ? { ...it, selected: checked } : it)) : null
-                              );
-                            }}
-                            className="w-4 h-4 accent-[var(--app-accent)] cursor-pointer"
-                          />
-                        </td>
-                        <td className="py-2.5 px-2">
-                          <input
-                            type="date"
-                            value={row.date}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              onChangeEntries(prev =>
-                                prev ? prev.map((it, i) => (i === idx ? { ...it, date: v } : it)) : null
-                              );
-                            }}
-                            className="w-full px-2.5 py-2 rounded-lg app-input font-mono tabular-nums text-xs desktop-compact"
-                          />
-                        </td>
-                        <td className="py-2.5 px-2">
-                          <select
-                            value={row.debitAccount}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              onChangeEntries(prev =>
-                                prev ? prev.map((it, i) => (i === idx ? { ...it, debitAccount: v } : it)) : null
-                              );
-                            }}
-                            className="w-full px-2.5 py-2 rounded-lg app-input text-xs font-semibold desktop-compact"
-                          >
-                            {ACCOUNT_LIST.map(acc => (
-                              <option key={acc.name} value={acc.name}>{accountName(acc.name)}</option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="py-2.5 px-2">
-                          <select
-                            value={row.creditAccount}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              onChangeEntries(prev =>
-                                prev ? prev.map((it, i) => (i === idx ? { ...it, creditAccount: v } : it)) : null
-                              );
-                            }}
-                            className="w-full px-2.5 py-2 rounded-lg app-input text-xs font-semibold desktop-compact"
-                          >
-                            {ACCOUNT_LIST.map(acc => (
-                              <option key={acc.name} value={acc.name}>{accountName(acc.name)}</option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="py-2.5 px-2">
-                          <input
-                            type="number"
-                            value={row.debitAmount || ''}
-                            onChange={(e) => {
-                              const val = Number(e.target.value) || 0;
-                              onChangeEntries(prev =>
-                                prev
-                                  ? prev.map((it, i) => (i === idx ? { ...it, debitAmount: val, creditAmount: val } : it))
-                                  : null
-                              );
-                            }}
-                            className="w-full px-2.5 py-2 rounded-lg app-input font-mono tabular-nums text-right text-xs font-bold desktop-compact"
-                          />
-                        </td>
-                        <td className="py-2.5 px-2">
-                          <input
-                            type="text"
-                            value={row.description}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              onChangeEntries(prev =>
-                                prev ? prev.map((it, i) => (i === idx ? { ...it, description: v } : it)) : null
-                              );
-                            }}
-                            className="w-full px-2.5 py-2 rounded-lg app-input text-xs desktop-compact"
-                          />
-                        </td>
-                      </tr>
-                    ))}
+                    {entries.map((row, idx) => {
+                      const currentRate = row.apportionmentRate ?? 100;
+                      const origAmt = row.originalAmount ?? row.debitAmount;
+                      const isApportioned = currentRate < 100 && origAmt > 0;
+                      const isRevenue =
+                        row.creditAccount === '売上' ||
+                        row.creditAccount === '賃貸料収入' ||
+                        row.creditAccount === '雑収入';
+
+                      return (
+                        <tr
+                          key={idx}
+                          className={row.selected ? 'bg-[var(--app-surface)]' : 'bg-[var(--app-surface-subtle)] opacity-55'}
+                        >
+                          <td className="py-2.5 px-3 text-center align-top pt-3.5">
+                            <input
+                              type="checkbox"
+                              checked={row.selected}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                playFeedback('tap');
+                                onChangeEntries(prev =>
+                                  prev ? prev.map((it, i) => (i === idx ? { ...it, selected: checked } : it)) : null
+                                );
+                              }}
+                              className="w-4 h-4 accent-[var(--app-accent)] cursor-pointer"
+                            />
+                          </td>
+                          <td className="py-2.5 px-2 align-top">
+                            <input
+                              type="date"
+                              value={row.date}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                onChangeEntries(prev =>
+                                  prev ? prev.map((it, i) => (i === idx ? { ...it, date: v } : it)) : null
+                                );
+                              }}
+                              className="w-full px-2.5 py-2 rounded-lg app-input font-mono tabular-nums text-xs desktop-compact"
+                            />
+                          </td>
+                          <td className="py-2.5 px-2 align-top">
+                            <select
+                              value={row.debitAccount}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                onChangeEntries(prev =>
+                                  prev ? prev.map((it, i) => (i === idx ? { ...it, debitAccount: v } : it)) : null
+                                );
+                              }}
+                              className="w-full px-2 py-2 rounded-lg app-input text-xs font-semibold desktop-compact"
+                            >
+                              {ACCOUNT_LIST.map(acc => (
+                                <option key={acc.name} value={acc.name}>{accountName(acc.name)}</option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="py-2.5 px-2 align-top">
+                            <select
+                              value={row.creditAccount}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                onChangeEntries(prev =>
+                                  prev ? prev.map((it, i) => (i === idx ? { ...it, creditAccount: v } : it)) : null
+                                );
+                              }}
+                              className="w-full px-2 py-2 rounded-lg app-input text-xs font-semibold desktop-compact"
+                            >
+                              {ACCOUNT_LIST.map(acc => (
+                                <option key={acc.name} value={acc.name}>{accountName(acc.name)}</option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="py-2.5 px-2 align-top">
+                            <div className="space-y-1.5">
+                              <input
+                                type="number"
+                                value={row.debitAmount || ''}
+                                onChange={(e) => {
+                                  const val = Number(e.target.value) || 0;
+                                  onChangeEntries(prev =>
+                                    prev
+                                      ? prev.map((it, i) =>
+                                          i === idx
+                                            ? {
+                                                ...it,
+                                                debitAmount: val,
+                                                creditAmount: val,
+                                                originalAmount: val,
+                                                apportionmentRate: 100,
+                                                description: stripApportionmentMemo(it.description),
+                                              }
+                                            : it
+                                        )
+                                      : null
+                                  );
+                                }}
+                                className="w-full px-2.5 py-2 rounded-lg app-input font-mono tabular-nums text-right text-xs font-bold desktop-compact"
+                              />
+                              {!isRevenue && origAmt > 0 && row.debitAccount !== '事業主貸' && (
+                                <div className="flex items-center justify-end gap-1">
+                                  {[100, 50, 30].map((pct) => {
+                                    const active = currentRate === pct;
+                                    return (
+                                      <button
+                                        key={pct}
+                                        type="button"
+                                        onClick={() => {
+                                          playFeedback('tap');
+                                          onChangeEntries(prev =>
+                                            prev
+                                              ? prev.map((it, i) =>
+                                                  i === idx ? applyApportionmentRateToDraft(it, pct, lang) : it
+                                                )
+                                              : null
+                                          );
+                                        }}
+                                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border transition-colors cursor-pointer ${
+                                          active
+                                            ? 'border-[var(--app-accent)] bg-[var(--app-accent)] text-[var(--app-accent-text)]'
+                                            : 'border-[var(--app-border)] bg-[var(--app-surface-subtle)] text-[var(--app-text-muted)] hover:text-[var(--app-text)]'
+                                        }`}
+                                      >
+                                        {pct}%
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-2 align-top">
+                            <div className="space-y-1.5">
+                              <input
+                                type="text"
+                                value={row.description}
+                                onChange={(e) => {
+                                  const v = e.target.value;
+                                  onChangeEntries(prev =>
+                                    prev ? prev.map((it, i) => (i === idx ? { ...it, description: v } : it)) : null
+                                  );
+                                }}
+                                className="w-full px-2.5 py-2 rounded-lg app-input text-xs desktop-compact"
+                              />
+                              {(row.isPrivateCandidate || isApportioned) && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {row.isPrivateCandidate && (
+                                    <span
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border"
+                                      style={{
+                                        backgroundColor: 'var(--app-ochre-bg)',
+                                        borderColor: 'var(--app-ochre-border)',
+                                        color: 'var(--app-ochre)',
+                                      }}
+                                    >
+                                      {lang === 'en'
+                                        ? `Private (${row.privateReason || 'Excluded'})`
+                                        : `私用・経費外候補${row.privateReason ? `（${row.privateReason}）` : ''}`}
+                                    </span>
+                                  )}
+                                  {isApportioned && (
+                                    <span
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border"
+                                      style={{
+                                        backgroundColor: 'var(--app-sage-bg)',
+                                        borderColor: 'var(--app-sage-border)',
+                                        color: 'var(--app-sage)',
+                                      }}
+                                    >
+                                      {lang === 'en'
+                                        ? `Apportioned ${currentRate}% (of ¥${origAmt.toLocaleString()})`
+                                        : `家事按分 ${currentRate}%（元¥${origAmt.toLocaleString()}）`}
+                                      {cardMode === 'business_dedicated' &&
+                                        (lang === 'en'
+                                          ? ' + remainder → Drawings'
+                                          : '・残りは自動で事業主貸')}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
