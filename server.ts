@@ -294,13 +294,13 @@ app.get("/api/ai-quota", (req, res) => {
 
 // Accounts lists for reference
 const VALID_ACCOUNTS = [
-  "現金", "普通預金", "売掛金", "立替金", "前払金", "仮払消費税", "商品", "工具器具備品",
-  "買掛金", "未払金", "借入金", "預り金", "仮受消費税",
+  "現金", "普通預金", "売掛金", "立替金", "前払金", "仮払消費税", "商品", "工具器具備品", "建物", "土地", "差入保証金",
+  "買掛金", "未払金", "借入金", "預り金", "預り敷金", "仮受消費税",
   "元入金", "事業主借", "事業主貸",
-  "売上", "雑収入",
+  "売上", "賃貸料収入", "雑収入",
   "仕入", "外注費", "給料賃金", "専従者給与", "旅費交通費", "通信費", "広告宣伝費", "接待交際費", "会議費", "荷造運賃",
   "修繕費", "水道光熱費", "新聞図書費", "事務用品費", "消耗品費", "減価償却費", "福利厚生費", "地代家賃",
-  "支払手数料", "租税公課", "損害保険料", "雑費"
+  "支払手数料", "利子割引料", "租税公課", "損害保険料", "雑費"
 ];
 
 type SupportedLanguage = 'ja' | 'en' | 'ko' | 'zh';
@@ -377,9 +377,57 @@ function fallbackSuggestJournal(prompt: string, todayStr: string, lang: Supporte
     }
   }
 
-  // 科目・勘定推測（日英韓中の主要キーワード対応）
+  // 科目・勘定推測（日英韓中の主要キーワード対応＋株式・不動産ルール）
   const p = prompt.toLowerCase();
   if (
+    p.includes("配当") || p.includes("株売却") || p.includes("株式売却") || p.includes("dividend")
+  ) {
+    debitAccount = "普通預金";
+    creditAccount = "事業主借";
+    if (lang === 'ja') explanation = "株式の配当金・売却代金は事業売上や雑収入ではなく、個人の配当所得・譲渡所得のため「事業主借」で処理します（個人証券口座のみなら事業帳簿への記帳不要）。";
+  } else if (
+    p.includes("株購入") || p.includes("株式購入") || p.includes("証券口座") || p.includes("nisa") || p.includes("投資信託")
+  ) {
+    debitAccount = "事業主貸";
+    creditAccount = "普通預金";
+    if (lang === 'ja') explanation = "事業用口座から株式・投信購入へ出した資金は経費（雑費等）にできないため「事業主貸」で処理します。";
+  } else if (
+    p.includes("家賃収入") || p.includes("賃料収入") || p.includes("賃貸料") || p.includes("礼金受取") || p.includes("更新料受取")
+  ) {
+    debitAccount = "普通預金";
+    creditAccount = "賃貸料収入";
+    if (lang === 'ja') explanation = "不動産賃貸による家賃・礼金等の収入を「賃貸料収入」として計上しました（確定申告では事業所得と不動産所得を分けて集計します）。";
+  } else if (
+    p.includes("預り敷金") || (p.includes("敷金") && (p.includes("預") || p.includes("受取") || p.includes("入金")))
+  ) {
+    debitAccount = "普通預金";
+    creditAccount = "預り敷金";
+    if (lang === 'ja') explanation = "入居者から預かった敷金は返還義務があるため収入ではなく負債の「預り敷金」で計上します。";
+  } else if (
+    p.includes("敷金") || p.includes("保証金")
+  ) {
+    debitAccount = "差入保証金";
+    creditAccount = "普通預金";
+    if (lang === 'ja') explanation = "退去時に返還される敷金・保証金は経費（雑費等）ではなく資産の「差入保証金」で計上します。";
+  } else if (
+    p.includes("ローン利息") || p.includes("借入利息") || p.includes("支払利息")
+  ) {
+    debitAccount = "利子割引料";
+    creditAccount = "普通預金";
+    if (lang === 'ja') explanation = "事業・不動産ローンの支払利息は「利子割引料」として経費計上できます（元本返済分は借入金の減少として処理）。";
+  } else if (
+    p.includes("固定資産税") || p.includes("不動産取得税") || p.includes("登録免許税") || p.includes("印紙")
+  ) {
+    debitAccount = "租税公課";
+    creditAccount = "普通預金";
+    if (lang === 'ja') explanation = "事業用・賃貸用不動産の固定資産税や取得税等は「租税公課」として経費計上できます。";
+  } else if (
+    p.includes("原状回復") || p.includes("修繕") || p.includes("リフォーム")
+  ) {
+    debitAccount = "修繕費";
+    creditAccount = "普通預金";
+    if (lang === 'ja') explanation = "通常の原状回復・メンテナンス費用は「修繕費」で計上します（資産価値を高める大改修は資本的支出として減価償却が必要です）。";
+  } else if (
     p.includes("売上") || p.includes("報酬") || p.includes("入金") || p.includes("振込") || p.includes("受取") || p.includes("請求") ||
     p.includes("invoice") || p.includes("revenue") || p.includes("sales") || p.includes("received") ||
     p.includes("매출") || p.includes("입금") || p.includes("收款") || p.includes("营收") || p.includes("销售")
@@ -578,6 +626,8 @@ app.post("/api/suggest-journal", async (req, res) => {
 3. 勘定科目の選定:
    - 借方(debitAccount)と貸方(creditAccount)は、必ず以下のリストから最も適切なものを厳密に選んでください:
    VALID_ACCOUNTS: [${VALID_ACCOUNTS.join(", ")}]
+   - 【重要・株式投資ルール】株式の配当金・売却代金が事業口座に入った場合は「売上」「雑収入」にせず「借方: 普通預金 / 貸方: 事業主借」とし、事業口座から株・投資信託を購入した場合は「雑費」にせず「借方: 事業主貸 / 貸方: 普通預金」として解説に「配当所得・譲渡所得として別途申告（個人証券口座のみなら事業帳簿不要）」と明記してください。
+   - 【重要・不動産ルール】賃貸の家賃・礼金・更新料収入は「賃貸料収入」、入居者から預かった敷金は負債「預り敷金」、事務所を借りた敷金は資産「差入保証金」、固定資産税・不動産取得税・登録免許税は「租税公課」、原状回復・通常修繕は「修繕費」、ローン利息は「利子割引料」（元本は「借入金」）、建物取得は「建物」（毎年「減価償却費」）、土地は「土地」（非償却）を使用してください。個人の不動産売却は譲渡所得のため売上・雑費に混ぜないでください。
 4. 出力言語ルール:
    - ${getLanguageOutputInstruction(lang)}
 5. 摘要(description):
@@ -649,6 +699,8 @@ app.post("/api/parse-file-journal", async (req, res) => {
 4. 日付は書類に印字された日付（例: 2026年3月15日, R8.3.15 -> 2026-03-15）を正しく読み取ってください。不明な場合は「${todayStr}」にしてください。
 5. 勘定科目は必ずリスト内から一言一句一致するものを選んでください:
 VALID_ACCOUNTS: [${VALID_ACCOUNTS.join(", ")}]
+   - 株式の配当・売却は「事業主借」、株購入は「事業主貸」（売上・雑費にしない）。
+   - 不動産賃貸の家賃・礼金収入は「賃貸料収入」、預り敷金は「預り敷金」、差入敷金は「差入保証金」、固定資産税等は「租税公課」、修繕は「修繕費」、ローン利息は「利子割引料」を使用してください。
 6. 出力言語ルール:
    - ${getLanguageOutputInstruction(lang)}
 7. 摘要(description)には店名・取引先および購入品目を分かりやすく明記してください。

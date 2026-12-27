@@ -453,23 +453,6 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                {!editingEntry && (
-                  <button
-                    type="button"
-                    disabled={isFileLoading || Boolean(aiQuota?.blockedReason)}
-                    onClick={() => {
-                      playFeedback('tap');
-                      setMode('file');
-                      onTriggerCameraCapture();
-                    }}
-                    className="h-[36px] px-3 rounded-xl bg-[var(--app-surface-subtle)] hover:bg-[var(--app-surface-muted)] border border-[var(--app-border-strong)] text-xs font-bold text-[var(--app-text)] inline-flex items-center gap-1.5 tap-scale cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
-                  >
-                    <Camera className="w-3.5 h-3.5 text-[var(--app-accent)] shrink-0" />
-                    <span>
-                      {lang === 'en' ? 'Scan' : lang === 'ko' ? '촬영' : lang === 'zh' ? '拍小票' : 'レシート撮影'}
-                    </span>
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={handleClose}

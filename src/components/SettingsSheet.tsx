@@ -765,53 +765,81 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 </div>
               </section>
 
-              {/* セクション6: 読込 */}
+              {/* セクション6: 読込（JSONバックアップ復元のみ。書類・領収書は「＋」から実行） */}
               <section className="space-y-3">
                 <h3 className="text-xs font-semibold tracking-wider text-[var(--app-text-muted)] px-1 flex items-center gap-1.5">
-                  <FileUp className="w-3.5 h-3.5" />
+                  <Upload className="w-3.5 h-3.5" />
                   <span>{t.settingsImportSection}</span>
                 </h3>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playFeedback('tap');
-                      onClose();
-                      onTriggerDocUpload();
-                    }}
-                    className="min-h-[56px] px-3 py-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)] hover:bg-[var(--app-surface-muted)] text-left flex items-center gap-2.5 tap-scale cursor-pointer"
-                  >
-                    <FileUp className="w-4 h-4 text-[var(--app-text-secondary)] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-[var(--app-text)] truncate">{t.importDocTitle}</div>
-                      <div className="text-[11px] text-[var(--app-text-muted)] truncate">{t.importDocSub}</div>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playFeedback('tap');
-                      onClose();
-                      onTriggerJsonImport();
-                    }}
-                    className="min-h-[56px] px-3 py-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)] hover:bg-[var(--app-surface-muted)] text-left flex items-center gap-2.5 tap-scale cursor-pointer"
-                  >
-                    <Upload className="w-4 h-4 text-[var(--app-text-secondary)] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-[var(--app-text)] truncate">{t.importJsonTitle}</div>
-                      <div className="text-[11px] text-[var(--app-text-muted)] truncate">{t.importJsonSub}</div>
-                    </div>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playFeedback('tap');
+                    onClose();
+                    onTriggerJsonImport();
+                  }}
+                  className="w-full min-h-[56px] px-3.5 py-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)] hover:bg-[var(--app-surface-muted)] text-left flex items-center gap-3 tap-scale cursor-pointer"
+                >
+                  <Upload className="w-4 h-4 text-[var(--app-text-secondary)] shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-[var(--app-text)] truncate">{t.importJsonTitle}</div>
+                    <div className="text-[11px] text-[var(--app-text-muted)] truncate">{t.importJsonSub}</div>
+                  </div>
+                </button>
               </section>
 
-              {/* セクション7: 年度繰越処理 */}
+              {/* セクション7: 年度繰越処理（年明け自動繰越＋手動実行） */}
               <section className="space-y-3">
                 <h3 className="text-xs font-semibold tracking-wider text-[var(--app-text-muted)] px-1 flex items-center gap-1.5">
                   <Lock className="w-3.5 h-3.5" />
                   <span>{t.settingsClosingSection}</span>
                 </h3>
                 <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)] p-3.5 space-y-3">
+                  {/* 年明け自動繰越スイッチ */}
+                  <div className="flex items-center justify-between gap-3 pb-3 border-b border-[var(--app-border)]">
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-bold text-[var(--app-text)]">
+                        {lang === 'en'
+                          ? 'Auto New-Year Carry-Forward'
+                          : lang === 'ko'
+                            ? '새해 자동 이월'
+                            : lang === 'zh'
+                              ? '跨年自动结转'
+                              : '年明け自動繰越（日付連動）'}
+                      </div>
+                      <p className="text-[11px] text-[var(--app-text-muted)] leading-snug mt-0.5">
+                        {lang === 'en'
+                          ? 'Automatically carries prior-year ending balances into Jan 1 of the new year and syncs late edits.'
+                          : lang === 'ko'
+                            ? '새해가 되면 전년도 잔액을 1월 1일 기초로 자동 이월하며, 전년도 수정분도 자동 반영합니다.'
+                            : lang === 'zh'
+                              ? '跨年后自动将上年度余额结转至新年1月1日期初，并自动同步上年度补录修改。'
+                              : '年が明けると前年度の資産・負債・元入金を1月1日期首へ自動繰越。後から前年度を修正しても自動同期します。'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.autoYearEndClosing}
+                      onClick={() => {
+                        playFeedback('tap');
+                        onUpdateSettings({
+                          ...settings,
+                          autoYearEndClosing: !settings.autoYearEndClosing,
+                        });
+                      }}
+                      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                        settings.autoYearEndClosing ? 'bg-[var(--app-accent)]' : 'bg-[var(--app-border-strong)]'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                          settings.autoYearEndClosing ? 'translate-x-6' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
                   <p className="text-xs text-[var(--app-text-muted)] leading-relaxed">{t.closingDesc}</p>
 
                   <div className="flex items-center gap-2">

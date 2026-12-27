@@ -7,6 +7,7 @@ import {
   Award,
   CheckCircle,
   BookOpen,
+  Scale,
 } from 'lucide-react';
 import { AppLanguage } from '../types';
 import { useI18n } from '../i18n/translations';
@@ -592,6 +593,48 @@ export const AoShiroModal: React.FC<AoShiroModalProps> = ({ isOpen, onClose }) =
                     {copy.card2Body}
                   </p>
                 </div>
+              </div>
+
+              {/* 株式投資・不動産の仕訳ガイド */}
+              <div className="bg-[var(--app-surface-subtle)] p-4 rounded-xl border border-[var(--app-border)] space-y-2.5">
+                <h4 className="font-semibold text-[var(--app-text)] text-xs flex items-center gap-1.5">
+                  <Scale className="w-3.5 h-3.5 text-[var(--app-ochre)]" />
+                  <span>
+                    {lang === 'en'
+                      ? 'Stocks & Real Estate Bookkeeping Rules'
+                      : lang === 'ko'
+                        ? '주식 · 부동산 거래 분개 가이드'
+                        : lang === 'zh'
+                          ? '股票与房产交易记账规则'
+                          : '株（株式投資）・不動産データの仕訳ルール'}
+                  </span>
+                </h4>
+                <ul className="space-y-1.5 text-xs text-[var(--app-text-secondary)] leading-relaxed list-disc pl-4">
+                  <li>
+                    <strong className="text-[var(--app-text)]">
+                      {lang === 'en' ? 'Stocks (Dividends / Sales / Purchases): ' : '株式投資（雑費・売上にしない）：'}
+                    </strong>
+                    {lang === 'en'
+                      ? 'Personal stock accounts do not need business bookkeeping (file via annual brokerage report). If using a business bank account, record purchases as Owner Drawings (事業主貸) and dividends/proceeds as Owner Contributions (事業主借) so they never mix into business P/L.'
+                      : '個人の証券口座での取引は事業帳簿へ記帳不要（年間取引報告書で申告）。事業用口座でお金が動いた場合のみ、購入資金は「事業主貸」、配当・売却代金は「事業主借」で記帳し、売上・雑費には混ぜません。'}
+                  </li>
+                  <li>
+                    <strong className="text-[var(--app-text)]">
+                      {lang === 'en' ? 'Real Estate Rentals (Real Estate Income): ' : '不動産賃貸（不動産所得）：'}
+                    </strong>
+                    {lang === 'en'
+                      ? 'Record rent/key money as Rental Income (賃貸料収入), tenant deposits as Tenant Deposits Held (預り敷金), property taxes as Taxes & Dues (租税公課), repairs as Repairs (修繕費), loan interest as Interest Expense (利子割引料), and buildings as Buildings (建物) with annual depreciation.'
+                      : '家賃・礼金は「賃貸料収入」、預かった敷金は負債の「預り敷金」、固定資産税は「租税公課」、原状回復は「修繕費」、ローン利息は「利子割引料」、建物は資産の「建物」（毎年「減価償却費」）、土地は「土地」（非償却）で記帳できます。※事業所得と不動産所得は青色決算書を分けて申告します。'}
+                  </li>
+                  <li>
+                    <strong className="text-[var(--app-text)]">
+                      {lang === 'en' ? 'Renting an Office / Selling Property: ' : 'オフィス賃貸の敷金・不動産の売却：'}
+                    </strong>
+                    {lang === 'en'
+                      ? 'Refundable office deposits go to Security Deposits Paid (差入保証金, Asset). Personal property sale gains/losses are Capital Gains (譲渡所得), separate from business/rental P/L.'
+                      : '借りた事務所の敷金は資産の「差入保証金」。個人の不動産売却益・損は「譲渡所得（分離課税）」のため、事業売上・雑費には混ぜず分離して申告します。'}
+                  </li>
+                </ul>
               </div>
             </div>
 

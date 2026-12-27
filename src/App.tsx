@@ -444,6 +444,102 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
     return Array.from(years).sort().reverse();
   }, [activeEntries]);
 
+  const SKIPPED_AUTO_ROLLOVER_KEY = 'kakutei_auto_rollover_skipped_years_v1';
+  const [skippedAutoCarryYears, setSkippedAutoCarryYears] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(SKIPPED_AUTO_ROLLOVER_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.filter((y): y is string => typeof y === 'string');
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  const persistSkippedAutoCarryYears = (next: string[]) => {
+    setSkippedAutoCarryYears(next);
+    try {
+      localStorage.setItem(SKIPPED_AUTO_ROLLOVER_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  // 年明け自動繰越（現在年 > 取引年 の場合に前年度末の資産・負債・元入金を1月1日期首へ自動繰越＆修正同期）
+  useEffect(() => {
+    if (!userSettings.autoYearEndClosing) return;
+
+    const currentYear = new Date().getFullYear();
+    const active = entries.filter((e) => !e.deletedAt);
+    if (active.length === 0) return;
+
+    const skippedSet = new Set(skippedAutoCarryYears);
+    const pastYears: number[] = Array.from(
+      new Set<number>(
+        active
+          .filter((e) => !e.id.startsWith('init-') && e.date && /^\d{4}-\d{2}-\d{2}$/.test(e.date))
+          .map((e) => Number(e.date.substring(0, 4)))
+          .filter((y) => Number.isFinite(y) && y >= 2000 && y < currentYear)
+      )
+    ).sort((a, b) => a - b);
+
+    if (pastYears.length === 0) return;
+
+    const signatureOf = (list: JournalEntry[]) =>
+      list
+        .map((e) => `${e.date}|${e.debitAccount}|${e.debitAmount}|${e.creditAccount}|${e.creditAmount}`)
+        .sort()
+        .join(';;');
+
+    let working = entries;
+    let changed = false;
+    let newlyRolledYear: string | null = null;
+
+    for (const fromYearNum of pastYears) {
+      const fromYearStr = String(fromYearNum);
+      const nextYearStr = String(fromYearNum + 1);
+      if (skippedSet.has(nextYearStr)) continue;
+
+      const openingDate = `${nextYearStr}-01-01`;
+      const fromYearActive = working.filter((e) => !e.deletedAt && e.date.startsWith(fromYearStr));
+      if (fromYearActive.length === 0) continue;
+
+      const { entries: computedOpening } = generateYearEndClosingEntries(fromYearActive, fromYearStr, nextYearStr);
+      const existingOpening = working.filter(
+        (e) => !e.deletedAt && e.date === openingDate && isCarryForwardEntry(e)
+      );
+
+      if (signatureOf(computedOpening) !== signatureOf(existingOpening)) {
+        const hadExisting = existingOpening.length > 0;
+        const withoutOld = working.filter((e) => !(e.date === openingDate && isCarryForwardEntry(e)));
+        working = [...computedOpening, ...withoutOld];
+        changed = true;
+        if (!hadExisting && computedOpening.length > 0) {
+          newlyRolledYear = nextYearStr;
+        }
+      }
+    }
+
+    if (changed) {
+      setEntries(working);
+      if (newlyRolledYear) {
+        const prevY = String(Number(newlyRolledYear) - 1);
+        showToast(
+          lang === 'en'
+            ? `Auto-carried FY ${prevY} balances into FY ${newlyRolledYear} (${newlyRolledYear}-01-01).`
+            : lang === 'ko'
+              ? `${prevY}년도 잔액을 ${newlyRolledYear}년도(${newlyRolledYear}-01-01) 기초로 자동 이월했습니다.`
+              : lang === 'zh'
+                ? `已自动将 ${prevY} 年度余额结转至 ${newlyRolledYear} 年度期初（${newlyRolledYear}-01-01）。`
+                : `${prevY}年度の残高を${newlyRolledYear}年度（${newlyRolledYear}-01-01）へ自動繰越しました。`,
+          'info'
+        );
+      }
+    }
+  }, [entries, userSettings.autoYearEndClosing, skippedAutoCarryYears]);
+
   const handleYearEndClosing = (fromYear: string) => {
     if (fromYear === 'all') {
       const msg =
@@ -491,6 +587,10 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
       return;
     }
 
+    if (skippedAutoCarryYears.includes(nextYearStr)) {
+      persistSkippedAutoCarryYears(skippedAutoCarryYears.filter((y) => y !== nextYearStr));
+    }
+
     setEntries((prev) => {
       const filtered = prev.filter((e) => !(e.date === openingDate && isCarryForwardEntry(e)));
       return [...newOpeningEntries, ...filtered];
@@ -528,6 +628,10 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
       return;
     }
 
+    if (!skippedAutoCarryYears.includes(yearToRemove)) {
+      persistSkippedAutoCarryYears([...skippedAutoCarryYears, yearToRemove]);
+    }
+
     const prevYearStr = String(Number(yearToRemove) - 1);
     setEntries((prev) => prev.filter((e) => !(e.date.startsWith(yearToRemove) && isCarryForwardEntry(e))));
     setSelectedFiscalYear(prevYearStr);
@@ -560,6 +664,8 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
     const earliestCarried = carriedOverYears[carriedOverYears.length - 1];
     const baseYearStr = String(Number(earliestCarried) - 1);
     const carriedSet = new Set(carriedOverYears);
+
+    persistSkippedAutoCarryYears(Array.from(new Set([...skippedAutoCarryYears, ...carriedOverYears])));
 
     setEntries((prev) =>
       prev.filter((e) => !(e.date && carriedSet.has(e.date.substring(0, 4)) && isCarryForwardEntry(e)))
@@ -1061,12 +1167,17 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
     if (isNativeCameraSupported()) {
       const result = await captureNativeReceiptPhoto();
       if (result.cancelled) return;
+      if (result.file) {
+        await processUploadedFile(result.file);
+        return;
+      }
+      if (result.fallbackToInput) {
+        cameraFileInputRef.current?.click();
+        return;
+      }
       if (result.error) {
         showToast(result.error, 'error');
         return;
-      }
-      if (result.file) {
-        await processUploadedFile(result.file);
       }
       return;
     }
