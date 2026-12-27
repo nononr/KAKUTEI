@@ -19,6 +19,8 @@ export interface ParsedFileEntryDraft {
 interface FileReviewModalProps {
   isOpen: boolean;
   fileName: string | null;
+  previewDataUrl?: string | null;
+  previewFileType?: 'image' | 'pdf' | 'spreadsheet' | null;
   entries: ParsedFileEntryDraft[] | null;
   onChangeEntries: React.Dispatch<React.SetStateAction<ParsedFileEntryDraft[] | null>>;
   onClose: () => void;
@@ -29,6 +31,8 @@ interface FileReviewModalProps {
 export const FileReviewModal: React.FC<FileReviewModalProps> = ({
   isOpen,
   fileName,
+  previewDataUrl = null,
+  previewFileType = null,
   entries,
   onChangeEntries,
   onClose,
@@ -36,6 +40,7 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
   onNotify,
 }) => {
   const { lang, t, accountName } = useI18n();
+  const [showPreview, setShowPreview] = React.useState(true);
 
   if (!entries) return null;
 
@@ -233,8 +238,38 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
             </div>
 
             {/* Table Body */}
-            <div className="p-4 sm:p-5 overflow-y-auto flex-1">
-              <p className="text-xs text-[var(--app-text-muted)] mb-3.5 leading-relaxed">
+            <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-3.5">
+              {previewDataUrl && previewFileType === 'image' && (
+                <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[var(--app-text)]">
+                      {lang === 'en' ? 'Captured Receipt Photo' : '読み込んだレシート画像'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowPreview((v) => !v)}
+                      className="text-[11px] font-semibold text-[var(--app-text-muted)] hover:text-[var(--app-text)] cursor-pointer"
+                    >
+                      {showPreview
+                        ? lang === 'en'
+                          ? 'Hide photo'
+                          : '写真をたたむ'
+                        : lang === 'en'
+                          ? 'Show photo'
+                          : '写真を表示'}
+                    </button>
+                  </div>
+                  {showPreview && (
+                    <img
+                      src={previewDataUrl}
+                      alt={fileName || 'Receipt'}
+                      className="w-full max-h-[210px] object-contain rounded-lg bg-black/5 border border-[var(--app-border)]"
+                    />
+                  )}
+                </div>
+              )}
+
+              <p className="text-xs text-[var(--app-text-muted)] leading-relaxed">
                 {t.fileModalHint}
               </p>
 

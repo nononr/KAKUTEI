@@ -9,6 +9,12 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
 
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(ReceiptOcrPlugin.class);
+        super.onCreate(savedInstanceState);
+    }
+
     /**
      * Ensure receipt camera capture intents default to the REAR (back) camera
      * across Android OEM camera apps (Pixel, Samsung, Sony, Xiaomi, Sharp, OPPO).

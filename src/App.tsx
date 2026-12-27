@@ -57,6 +57,11 @@ import { initAudioUnlock, loadUserSettings, playFeedback, saveUserSettings } fro
 import { apiUrl, aiRequestHeaders, fetchAiQuota, isAiBackendAvailable, AiQuotaStatus } from './utils/api';
 import { loadStoredDocuments, saveStoredDocuments, prepareDocumentPayload } from './utils/documentStorage';
 import { captureNativeReceiptPhoto, isNativeCameraSupported } from './utils/cameraCapture';
+import {
+  runNativeReceiptOcr,
+  parseLocalSpreadsheetEntries,
+  parseOcrTextToJournalDrafts,
+} from './utils/localDocumentParser';
 import { SettingsSheet } from './components/SettingsSheet';
 import { TrashSheet, isTrashExpired } from './components/TrashSheet';
 import { ContactSheet } from './components/ContactSheet';
@@ -176,6 +181,10 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
   const [fileParseError, setFileParseError] = useState<string | null>(null);
   const [parsedFileName, setParsedFileName] = useState<string | null>(null);
   const [parsedFileEntries, setParsedFileEntries] = useState<ParsedFileEntryDraft[] | null>(null);
+  const [parsedFilePreview, setParsedFilePreview] = useState<{
+    dataUrl?: string;
+    fileType: 'image' | 'pdf' | 'spreadsheet';
+  } | null>(null);
   const [showFileModal, setShowFileModal] = useState(false);
 
   // Filtering states in Journal list (advanced filters collapsed by default for clean UI)
@@ -947,7 +956,9 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           );
         }
 
-        if (!isAiBackendAvailable()) {
+        const todayIso = new Date().toISOString().split('T')[0];
+
+        const openSpreadsheetDrafts = (mapped: ParsedFileEntryDraft[], sourceLabel: string) => {
           setStoredDocs((prev) => [
             {
               id: `doc-${Date.now()}`,
@@ -955,44 +966,54 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
               fileType: 'spreadsheet',
               fileSizeText,
               uploadedAt: nowStr,
-              parsedEntriesCount: 0,
-              note: lang === 'ja' ? '表計算ファイル保管（AIサーバー未接続）' : 'Spreadsheet saved (offline)',
+              parsedEntriesCount: mapped.length,
+              note:
+                lang === 'ja'
+                  ? `表計算ファイル${sourceLabel}（${mapped.length}件抽出）`
+                  : `Excel/CSV (${mapped.length})`,
             },
             ...prev,
           ]);
-          const msg =
-            lang === 'en'
-              ? `Saved "${fileName}" to Documents. Connect an AI server URL to auto-extract journal entries.`
-              : `「${fileName}」を証憑保管庫に保存しました（AI自動抽出にはAIサーバー連携が必要です）。`;
-          showToast(msg, 'info');
+          setParsedFileEntries(mapped);
+          setParsedFilePreview({ fileType: 'spreadsheet' });
           setQuickSheetOpen(false);
+          setShowFileModal(true);
+          playFeedback('success');
+          showToast(extractedToast(fileName, mapped.length), 'success');
+        };
+
+        if (!isAiBackendAvailable()) {
+          const localMapped = parseLocalSpreadsheetEntries(workbook, fileName, todayIso, userSettings.language);
+          openSpreadsheetDrafts(localMapped, '自動解析');
           return;
         }
 
-        const res = await fetch(apiUrl('/api/parse-file-journal'), {
-          method: 'POST',
-          headers: aiRequestHeaders(),
-          body: JSON.stringify({
-            textData: extractedText,
-            fileName,
-            currentDate: new Date().toISOString().split('T')[0],
-            language: userSettings.language,
-          }),
-        });
-        const contentType = res.headers.get('content-type') || '';
-        const data = contentType.includes('application/json') ? await res.json() : null;
+        let res: Response | null = null;
+        let data: any = null;
+        try {
+          res = await fetch(apiUrl('/api/parse-file-journal'), {
+            method: 'POST',
+            headers: aiRequestHeaders(),
+            body: JSON.stringify({
+              textData: extractedText,
+              fileName,
+              currentDate: todayIso,
+              language: userSettings.language,
+            }),
+          });
+          const contentType = res.headers.get('content-type') || '';
+          if (contentType.includes('application/json')) {
+            data = await res.json();
+          }
+        } catch {
+          res = null;
+        }
         if (data?.quota) setAiQuota(data.quota);
-        if (!res.ok || !data?.success) {
-          throw new Error(
-            data?.error ||
-              (lang === 'en'
-                ? 'Failed to analyze spreadsheet.'
-                : lang === 'ko'
-                  ? '표 파일 분석에 실패했습니다.'
-                  : lang === 'zh'
-                    ? '表格文件解析失败。'
-                    : '表計算ファイルの解析に失敗しました。')
-          );
+        if (!res || !res.ok || !data?.success) {
+          // サーバー不通・オフラインでも端末内Excel/CSV解析で即座に仕訳確認画面を開く
+          const localMapped = parseLocalSpreadsheetEntries(workbook, fileName, todayIso, userSettings.language);
+          openSpreadsheetDrafts(localMapped, 'オフライン解析');
+          return;
         }
 
         const mapped: ParsedFileEntryDraft[] = data.entries.map((item: any) => ({
@@ -1005,58 +1026,64 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           description: item.description,
           explanation: item.explanation,
         }));
-
-        setStoredDocs((prev) => [
-          {
-            id: `doc-${Date.now()}`,
-            fileName,
-            fileType: 'spreadsheet',
-            fileSizeText,
-            uploadedAt: nowStr,
-            parsedEntriesCount: mapped.length,
-            note:
-              lang === 'ja'
-                ? `表計算ファイル自動解析（${mapped.length}件抽出）`
-                : `Excel/CSV (${mapped.length})`,
-          },
-          ...prev,
-        ]);
-
-        setParsedFileEntries(mapped);
-        setQuickSheetOpen(false);
-        setShowFileModal(true);
-        showToast(extractedToast(fileName, mapped.length), 'info');
+        openSpreadsheetDrafts(mapped, 'AI解析');
       } else {
+        const todayIso = new Date().toISOString().split('T')[0];
         const prepared = await prepareDocumentPayload(file, lowerName);
         const storedSizeText =
           prepared.sizeBytes < 1024 * 1024
             ? `${Math.max(1, Math.round(prepared.sizeBytes / 1024))} KB`
             : `${(prepared.sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
         const isPdf = lowerName.endsWith('.pdf');
+        const safeDataUrl = prepared.sizeBytes < 10 * 1024 * 1024 ? prepared.dataUrl : undefined;
 
-        // AIサーバー未接続のテストAPKでは、撮影したレシート画像をエラーにせずそのまま証憑保管庫へ保存し、撮影プレビューを表示する
-        if (!isAiBackendAvailable()) {
+        const runOnDeviceOcrAndOpenReview = async () => {
+          const ocrResult = await runNativeReceiptOcr(prepared.base64, isPdf);
+          const drafts = parseOcrTextToJournalDrafts(
+            ocrResult?.text || '',
+            ocrResult?.lines || [],
+            fileName,
+            todayIso,
+            userSettings.language,
+            isPdf
+          );
+          const hasAmount = drafts.some((d) => d.debitAmount > 0);
           const savedDoc: StoredDocument = {
             id: `doc-${Date.now()}`,
             fileName,
             fileType: isPdf ? 'pdf' : 'image',
             fileSizeText: storedSizeText,
             uploadedAt: nowStr,
-            fileData: prepared.sizeBytes < 10 * 1024 * 1024 ? prepared.dataUrl : undefined,
-            parsedEntriesCount: 0,
+            fileData: safeDataUrl,
+            parsedEntriesCount: drafts.length,
             note:
               lang === 'ja'
-                ? `${isPdf ? 'PDF書類' : 'レシート撮影画像'}（証憑保管庫へ保存済${prepared.wasCompressed ? '・最適化済' : ''}）`
-                : `${isPdf ? 'PDF' : 'Receipt photo'} (Saved)`,
+                ? `${isPdf ? 'PDF書類' : 'レシート画像'}（端末OCR ${hasAmount ? `${drafts.length}件抽出` : '保管済'}${prepared.wasCompressed ? '・最適化済' : ''}）`
+                : `${isPdf ? 'PDF' : 'Receipt photo'} (OCR ${drafts.length})`,
           };
           setStoredDocs((prev) => [savedDoc, ...prev]);
           setLastCapturedDoc(savedDoc);
+          setParsedFileEntries(drafts);
+          setParsedFilePreview({
+            dataUrl: safeDataUrl,
+            fileType: isPdf ? 'pdf' : 'image',
+          });
+          setQuickSheetOpen(false);
+          setShowFileModal(true);
           playFeedback('success');
-          const msg =
-            lang === 'en'
-              ? `Saved "${fileName}" to Documents! You can enter the journal right below the photo.`
-              : `レシートを証憑保管庫に保存しました！写真を見ながらこのまま記帳できます。`;
-          showToast(msg, 'success');
+          showToast(
+            hasAmount
+              ? extractedToast(fileName, drafts.length)
+              : lang === 'en'
+                ? `Saved "${fileName}" — please verify the amount below to register.`
+                : `「${fileName}」を読み込みました。金額を確認して登録してください。`,
+            hasAmount ? 'success' : 'info'
+          );
+        };
+
+        // テストAPK（AIサーバー未接続）では、Android ML Kit 日本語OCR（写真・PDF両対応）で仕訳案を自動生成して確認画面を開く
+        if (!isAiBackendAvailable()) {
+          await runOnDeviceOcrAndOpenReview();
           return;
         }
 
@@ -1070,7 +1097,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
               fileData: prepared.base64,
               mimeType: prepared.mimeType,
               fileName,
-              currentDate: new Date().toISOString().split('T')[0],
+              currentDate: todayIso,
               language: userSettings.language,
             }),
           });
@@ -1084,28 +1111,9 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
 
         if (data?.quota) setAiQuota(data.quota);
         if (!res || !res.ok || !data?.success) {
-          // AI解析に失敗しても、撮影したレシート画像自体は必ず証憑保管庫へ残してプレビュー表示する
-          const savedDoc: StoredDocument = {
-            id: `doc-${Date.now()}`,
-            fileName,
-            fileType: isPdf ? 'pdf' : 'image',
-            fileSizeText: storedSizeText,
-            uploadedAt: nowStr,
-            fileData: prepared.sizeBytes < 10 * 1024 * 1024 ? prepared.dataUrl : undefined,
-            parsedEntriesCount: 0,
-            note:
-              lang === 'ja'
-                ? `${isPdf ? 'PDF書類' : 'レシート画像'}（保管済・AI未解析）`
-                : `${isPdf ? 'PDF' : 'Image'} (Saved)`,
-          };
-          setStoredDocs((prev) => [savedDoc, ...prev]);
-          setLastCapturedDoc(savedDoc);
-          throw new Error(
-            data?.error ||
-              (lang === 'en'
-                ? 'Saved the photo to Documents, but AI analysis could not connect. You can enter it manually.'
-                : 'レシート画像は証憑保管庫に保存しましたが、AI解析サーバーに接続できませんでした。写真を見ながら手入力できます。')
-          );
+          // サーバー不通・オフラインでも端末内OCRで仕訳確認画面まで繋ぐ
+          await runOnDeviceOcrAndOpenReview();
+          return;
         }
 
         const mapped: ParsedFileEntryDraft[] = data.entries.map((item: any) => ({
@@ -1119,24 +1127,26 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           explanation: item.explanation,
         }));
 
-        setStoredDocs((prev) => [
-          {
-            id: `doc-${Date.now()}`,
-            fileName,
-            fileType: isPdf ? 'pdf' : 'image',
-            fileSizeText: storedSizeText,
-            uploadedAt: nowStr,
-            fileData: prepared.sizeBytes < 10 * 1024 * 1024 ? prepared.dataUrl : undefined,
-            parsedEntriesCount: mapped.length,
-            note:
-              lang === 'ja'
-                ? `${isPdf ? 'PDF書類' : '領収書画像'}（AI抽出 ${mapped.length}件${prepared.wasCompressed ? '・最適化済' : ''}）`
-                : `${isPdf ? 'PDF' : 'Image'} (AI ${mapped.length})`,
-          },
-          ...prev,
-        ]);
-
+        const savedDoc: StoredDocument = {
+          id: `doc-${Date.now()}`,
+          fileName,
+          fileType: isPdf ? 'pdf' : 'image',
+          fileSizeText: storedSizeText,
+          uploadedAt: nowStr,
+          fileData: safeDataUrl,
+          parsedEntriesCount: mapped.length,
+          note:
+            lang === 'ja'
+              ? `${isPdf ? 'PDF書類' : '領収書画像'}（AI抽出 ${mapped.length}件${prepared.wasCompressed ? '・最適化済' : ''}）`
+              : `${isPdf ? 'PDF' : 'Image'} (AI ${mapped.length})`,
+        };
+        setStoredDocs((prev) => [savedDoc, ...prev]);
+        setLastCapturedDoc(savedDoc);
         setParsedFileEntries(mapped);
+        setParsedFilePreview({
+          dataUrl: safeDataUrl,
+          fileType: isPdf ? 'pdf' : 'image',
+        });
         setQuickSheetOpen(false);
         setShowFileModal(true);
         showToast(extractedToast(fileName, mapped.length), 'info');
@@ -4048,9 +4058,14 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
         <FileReviewModal
           isOpen={showFileModal}
           fileName={parsedFileName}
+          previewDataUrl={parsedFilePreview?.dataUrl}
+          previewFileType={parsedFilePreview?.fileType}
           entries={parsedFileEntries}
           onChangeEntries={setParsedFileEntries}
-          onClose={() => setShowFileModal(false)}
+          onClose={() => {
+            setShowFileModal(false);
+            setParsedFilePreview(null);
+          }}
           onConfirmBatch={handleBatchRegisterEntries}
           onNotify={showToast}
         />
