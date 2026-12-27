@@ -21,7 +21,7 @@ on:
         default: ''
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-android:
@@ -139,10 +139,41 @@ jobs:
           path: release-output/*
           retention-days: 30
 
+      - name: Publish direct APK to GitHub Releases (1-tap Android download)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_NUM: ${{ github.run_number }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          TAG="latest-test-apk"
+          TITLE="KAKUTEI 最新テスト用 APK (Build #${RUN_NUM})"
+          NOTES=$(cat <<EOF
+          Android実機テスト用の最新APKです（Build #${RUN_NUM} / commit \`${COMMIT_SHA:0:7}\`）。
+
+          - **スマホからの1タップ直接ダウンロード**（GitHubログイン不要・ZIP解凍不要）:
+            下の Assets から \`KAKUTEI-test-debug.apk\` をタップしてください。
+          - ダウンロード後、Android端末で \`KAKUTEI-test-debug.apk\` をタップするとそのまま上書きアップデートできます（入力済みの帳簿データは消えません）。
+          EOF
+          )
+
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-output/KAKUTEI-test-debug.apk --clobber --repo "$REPO"
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --prerelease --repo "$REPO"
+          else
+            gh release create "$TAG" release-output/KAKUTEI-test-debug.apk \
+              --prerelease \
+              --target "$COMMIT_SHA" \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --repo "$REPO"
+          fi
+
       - name: Write build summary
         env:
           IS_SIGNED: ${{ steps.sign.outputs.signed }}
           API_URL_SET: ${{ (inputs.api_base_url != '' || vars.VITE_API_BASE_URL != '') && 'true' || 'false' }}
+          REPO: ${{ github.repository }}
         run: |
           {
             echo "## KAKUTEI Android Build 完了"
@@ -153,6 +184,7 @@ jobs:
               echo "- ⚠️ **未署名 AAB**: \`KAKUTEI-release-unsigned.aab\`（Google Play へ提出するには GitHub Secrets に署名鍵4項目を登録して再実行してください）"
             fi
             echo "- 📱 **実機テスト用 APK**: \`KAKUTEI-test-debug.apk\`"
+            echo "- ⬇️ **スマホ用 1タップ直接ダウンロード（ログイン・ZIP解凍不要）**: https://github.com/${REPO}/releases/download/latest-test-apk/KAKUTEI-test-debug.apk"
             if [ "$API_URL_SET" = "true" ]; then
               echo "- 🌐 **AI サーバーURL設定**: 設定済み"
             else
