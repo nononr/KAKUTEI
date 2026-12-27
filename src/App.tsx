@@ -54,7 +54,7 @@ import {
 } from './utils/bookkeeping';
 import { getAccountBadgeTheme, getEntryVisualKind } from './utils/accountStyle';
 import { initAudioUnlock, loadUserSettings, playFeedback, saveUserSettings } from './utils/soundEngine';
-import { apiUrl, aiRequestHeaders, fetchAiQuota, AiQuotaStatus } from './utils/api';
+import { apiUrl, aiRequestHeaders, fetchAiQuota, isAiBackendAvailable, AiQuotaStatus } from './utils/api';
 import { loadStoredDocuments, saveStoredDocuments, prepareDocumentPayload } from './utils/documentStorage';
 import { captureNativeReceiptPhoto, isNativeCameraSupported } from './utils/cameraCapture';
 import { SettingsSheet } from './components/SettingsSheet';
@@ -839,6 +839,28 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           );
         }
 
+        if (!isAiBackendAvailable()) {
+          setStoredDocs((prev) => [
+            {
+              id: `doc-${Date.now()}`,
+              fileName,
+              fileType: 'spreadsheet',
+              fileSizeText,
+              uploadedAt: nowStr,
+              parsedEntriesCount: 0,
+              note: lang === 'ja' ? '表計算ファイル保管（AIサーバー未接続）' : 'Spreadsheet saved (offline)',
+            },
+            ...prev,
+          ]);
+          const msg =
+            lang === 'en'
+              ? `Saved "${fileName}" to Documents. Connect an AI server URL to auto-extract journal entries.`
+              : `「${fileName}」を証憑保管庫に保存しました（AI自動抽出にはAIサーバー連携が必要です）。`;
+          showToast(msg, 'info');
+          setQuickSheetOpen(false);
+          return;
+        }
+
         const res = await fetch(apiUrl('/api/parse-file-journal'), {
           method: 'POST',
           headers: aiRequestHeaders(),
@@ -849,11 +871,12 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
             language: userSettings.language,
           }),
         });
-        const data = await res.json();
+        const contentType = res.headers.get('content-type') || '';
+        const data = contentType.includes('application/json') ? await res.json() : null;
         if (data?.quota) setAiQuota(data.quota);
-        if (!res.ok || !data.success) {
+        if (!res.ok || !data?.success) {
           throw new Error(
-            data.error ||
+            data?.error ||
               (lang === 'en'
                 ? 'Failed to analyze spreadsheet.'
                 : lang === 'ko'
@@ -901,30 +924,82 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           prepared.sizeBytes < 1024 * 1024
             ? `${Math.max(1, Math.round(prepared.sizeBytes / 1024))} KB`
             : `${(prepared.sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
+        const isPdf = lowerName.endsWith('.pdf');
 
-        const res = await fetch(apiUrl('/api/parse-file-journal'), {
-          method: 'POST',
-          headers: aiRequestHeaders(),
-          body: JSON.stringify({
-            fileData: prepared.base64,
-            mimeType: prepared.mimeType,
-            fileName,
-            currentDate: new Date().toISOString().split('T')[0],
-            language: userSettings.language,
-          }),
-        });
-        const data = await res.json();
+        // AIサーバー未接続のテストAPKでは、撮影したレシート画像をエラーにせずそのまま証憑保管庫へ保存して手入力へつなぐ
+        if (!isAiBackendAvailable()) {
+          setStoredDocs((prev) => [
+            {
+              id: `doc-${Date.now()}`,
+              fileName,
+              fileType: isPdf ? 'pdf' : 'image',
+              fileSizeText: storedSizeText,
+              uploadedAt: nowStr,
+              fileData: prepared.sizeBytes < 10 * 1024 * 1024 ? prepared.dataUrl : undefined,
+              parsedEntriesCount: 0,
+              note:
+                lang === 'ja'
+                  ? `${isPdf ? 'PDF書類' : 'レシート撮影画像'}（証憑保管庫へ保存済${prepared.wasCompressed ? '・最適化済' : ''}）`
+                  : `${isPdf ? 'PDF' : 'Receipt photo'} (Saved)`,
+            },
+            ...prev,
+          ]);
+          playFeedback('success');
+          const msg =
+            lang === 'en'
+              ? `Saved "${fileName}" to Documents. AI auto-journaling activates once the AI server is connected.`
+              : `レシートを証憑保管庫に保存しました！（スマホ版でのAI自動仕訳はAIサーバー連携後に有効になります）`;
+          showToast(msg, 'info');
+          setQuickSheetMode('manual');
+          return;
+        }
+
+        let res: Response | null = null;
+        let data: any = null;
+        try {
+          res = await fetch(apiUrl('/api/parse-file-journal'), {
+            method: 'POST',
+            headers: aiRequestHeaders(),
+            body: JSON.stringify({
+              fileData: prepared.base64,
+              mimeType: prepared.mimeType,
+              fileName,
+              currentDate: new Date().toISOString().split('T')[0],
+              language: userSettings.language,
+            }),
+          });
+          const contentType = res.headers.get('content-type') || '';
+          if (contentType.includes('application/json')) {
+            data = await res.json();
+          }
+        } catch {
+          res = null;
+        }
+
         if (data?.quota) setAiQuota(data.quota);
-        if (!res.ok || !data.success) {
+        if (!res || !res.ok || !data?.success) {
+          // AI解析に失敗しても、撮影したレシート画像自体は必ず証憑保管庫へ残す
+          setStoredDocs((prev) => [
+            {
+              id: `doc-${Date.now()}`,
+              fileName,
+              fileType: isPdf ? 'pdf' : 'image',
+              fileSizeText: storedSizeText,
+              uploadedAt: nowStr,
+              fileData: prepared.sizeBytes < 10 * 1024 * 1024 ? prepared.dataUrl : undefined,
+              parsedEntriesCount: 0,
+              note:
+                lang === 'ja'
+                  ? `${isPdf ? 'PDF書類' : 'レシート画像'}（保管済・AI未解析）`
+                  : `${isPdf ? 'PDF' : 'Image'} (Saved)`,
+            },
+            ...prev,
+          ]);
           throw new Error(
-            data.error ||
+            data?.error ||
               (lang === 'en'
-                ? 'Failed to analyze document.'
-                : lang === 'ko'
-                  ? '서류 분석에 실패했습니다.'
-                  : lang === 'zh'
-                    ? '凭证解析失败。'
-                    : '書類の解析に失敗しました。')
+                ? 'Saved the photo to Documents, but AI analysis could not connect. You can enter it manually.'
+                : 'レシート画像は証憑保管庫に保存しましたが、AI解析サーバーに接続できませんでした。手入力で記帳できます。')
           );
         }
 
@@ -939,7 +1014,6 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           explanation: item.explanation,
         }));
 
-        const isPdf = lowerName.endsWith('.pdf');
         setStoredDocs((prev) => [
           {
             id: `doc-${Date.now()}`,

@@ -51,7 +51,8 @@ export async function captureNativeReceiptPhoto(): Promise<CameraCaptureResult> 
     const format = (photo.format || 'jpeg').toLowerCase();
     const mimeType = format === 'png' ? 'image/png' : 'image/jpeg';
     const ext = format === 'png' ? 'png' : 'jpg';
-    const byteChars = atob(photo.base64String);
+    const cleanBase64 = photo.base64String.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+    const byteChars = atob(cleanBase64);
     const bytes = new Uint8Array(byteChars.length);
     for (let i = 0; i < byteChars.length; i++) {
       bytes[i] = byteChars.charCodeAt(i);

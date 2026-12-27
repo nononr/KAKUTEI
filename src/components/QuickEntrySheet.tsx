@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { ACCOUNT_LIST, JournalEntry } from '../types';
 import { playFeedback } from '../utils/soundEngine';
-import { apiUrl, aiRequestHeaders, AiQuotaStatus } from '../utils/api';
+import { apiUrl, aiRequestHeaders, isAiBackendAvailable, AiQuotaStatus } from '../utils/api';
 import { useI18n } from '../i18n/translations';
 
 export type QuickEntryMode = 'manual' | 'ai' | 'file';
@@ -247,6 +247,19 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
   const handleAiAnalyze = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!prompt.trim()) return;
+    if (!isAiBackendAvailable()) {
+      const msg =
+        lang === 'en'
+          ? 'AI server is not connected in this test build yet. Manual entry works unlimitedly offline.'
+          : lang === 'ko'
+            ? '이 테스트 빌드에는 AI 서버가 아직 연결되지 않았습니다. 수동 입력 탭에서 제한 없이 기장할 수 있습니다.'
+            : lang === 'zh'
+              ? '当前测试版尚未连接 AI 服务器，您可以在手动记账标签页无限次离线记账。'
+              : 'このテスト版APKにはAIサーバーが未接続のため、AI解析は準備中です。手入力タブから無制限に記帳できます。';
+      setAiError(msg);
+      onNotify(msg, 'info');
+      return;
+    }
     setIsAiLoading(true);
     setAiError(null);
     setAiDraft(null);
@@ -262,6 +275,14 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
           language: lang,
         }),
       });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error(
+          lang === 'en'
+            ? 'Could not reach the AI server. Please check your connection or use manual entry.'
+            : 'AIサーバーに接続できませんでした。通信環境をご確認いただくか、手入力をご利用ください。'
+        );
+      }
       const data = await res.json();
       if (data?.quota && onQuotaUpdate) {
         onQuotaUpdate(data.quota);

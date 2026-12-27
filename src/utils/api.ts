@@ -1,8 +1,21 @@
 /// <reference types="vite/client" />
+import { Capacitor } from '@capacitor/core';
+
 // API base URL helper so the same bundle works on web (same-origin) and Capacitor/Android (remote HTTPS API)
 const rawBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
 
 export const API_BASE_URL = rawBase;
+
+export function isAiBackendAvailable(): boolean {
+  try {
+    if (Capacitor.isNativePlatform()) {
+      return Boolean(rawBase);
+    }
+  } catch {
+    // Web fallback
+  }
+  return true;
+}
 
 export function apiUrl(path: string): string {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
@@ -50,6 +63,7 @@ export function aiRequestHeaders(): Record<string, string> {
 }
 
 export async function fetchAiQuota(): Promise<AiQuotaStatus | null> {
+  if (!isAiBackendAvailable()) return null;
   try {
     const res = await fetch(apiUrl('/api/ai-quota'), {
       method: 'GET',
@@ -57,6 +71,8 @@ export async function fetchAiQuota(): Promise<AiQuotaStatus | null> {
         'X-Kakutei-Client-Id': getKakuteiClientId(),
       },
     });
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) return null;
     const data = await res.json();
     if (res.ok && data?.success && data.quota) {
       return data.quota as AiQuotaStatus;
