@@ -6,7 +6,6 @@ import {
   Percent,
   Layers,
   Check,
-  CreditCard,
   ShieldAlert,
   Sparkles,
   ZoomIn,
@@ -46,7 +45,8 @@ interface FileReviewModalProps {
   previewFileType?: 'image' | 'pdf' | 'spreadsheet' | null;
   entries: ParsedFileEntryDraft[] | null;
   cardMode: CardSettlementMode;
-  onChangeCardMode: (mode: CardSettlementMode) => void;
+  /** @deprecated カード種別は設定画面で選択（確認画面からは削除） */
+  onChangeCardMode?: (mode: CardSettlementMode) => void;
   onChangeEntries: React.Dispatch<React.SetStateAction<ParsedFileEntryDraft[] | null>>;
   onClose: () => void;
   onConfirmBatch: () => void;
@@ -62,7 +62,6 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
   previewFileType = null,
   entries,
   cardMode,
-  onChangeCardMode,
   onChangeEntries,
   onClose,
   onConfirmBatch,
@@ -252,176 +251,108 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
               </button>
             </div>
 
-            {/* Card Settlement Mode & Smart Filter Banner */}
-            <div className="bg-[var(--app-surface)] border-b border-[var(--app-border)] px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shrink-0 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1 font-semibold text-[var(--app-text-secondary)]">
-                  <CreditCard className="w-3.5 h-3.5" />
-                  <span>{lang === 'en' ? 'Card Mode:' : '決済カード種別:'}</span>
-                </span>
-                <div className="inline-flex rounded-xl p-0.5 bg-[var(--app-surface-subtle)] border border-[var(--app-border)]">
+            {/* Action Bar */}
+            <div className="bg-[var(--app-surface-subtle)] border-b border-[var(--app-border)] px-3.5 sm:px-5 py-2.5 flex flex-col gap-2 shrink-0 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
                   <button
                     type="button"
                     onClick={() => {
-                      if (cardMode !== 'personal_mixed') {
-                        playFeedback('tap');
-                        onChangeCardMode('personal_mixed');
-                      }
+                      playFeedback('tap');
+                      const allSelected = entries.every(e => e.selected);
+                      onChangeEntries(prev => (prev ? prev.map(e => ({ ...e, selected: !allSelected })) : null));
                     }}
-                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
-                      cardMode === 'personal_mixed'
-                        ? 'bg-[var(--app-accent)] text-[var(--app-accent-text)] shadow-xs'
-                        : 'text-[var(--app-text-secondary)] hover:text-[var(--app-text)]'
-                    }`}
+                    className="h-9 px-3 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-[var(--app-text)] font-semibold whitespace-nowrap tap-scale cursor-pointer"
                   >
-                    {lang === 'en' ? 'Personal/Mixed (Exclude Private)' : '個人兼用（私用除外・事業主借）'}
+                    {entries.every(e => e.selected) ? t.deselectAllBtn : t.selectAllBtn}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (cardMode !== 'business_dedicated') {
-                        playFeedback('tap');
-                        onChangeCardMode('business_dedicated');
-                      }
-                    }}
-                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
-                      cardMode === 'business_dedicated'
-                        ? 'bg-[var(--app-accent)] text-[var(--app-accent-text)] shadow-xs'
-                        : 'text-[var(--app-text-secondary)] hover:text-[var(--app-text)]'
-                    }`}
-                  >
-                    {lang === 'en' ? 'Business Card (Drawings · Payable)' : '事業専用（私用は事業主貸・未払金）'}
-                  </button>
-                </div>
-              </div>
-
-              {(privateCount > 0 || apportionedCount > 0) && (
-                <div className="flex flex-wrap items-center gap-1.5">
+                  {privateCount > 0 && cardMode === 'personal_mixed' && (
+                    <button
+                      type="button"
+                      onClick={uncheckAllPrivateCandidates}
+                      className="h-9 px-2.5 rounded-xl border font-semibold inline-flex items-center gap-1 whitespace-nowrap tap-scale cursor-pointer"
+                      style={{
+                        backgroundColor: 'var(--app-ochre-bg)',
+                        borderColor: 'var(--app-ochre-border)',
+                        color: 'var(--app-ochre)',
+                      }}
+                      title={lang === 'en' ? 'Exclude private items' : '私用候補を外す'}
+                    >
+                      <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {lang === 'en' ? `Private ${privateExcludedCount}/${privateCount}` : `私用 ${privateExcludedCount}/${privateCount}`}
+                      </span>
+                    </button>
+                  )}
                   {apportionedCount > 0 && (
                     <span
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border"
+                      className="h-9 px-2.5 rounded-xl border font-semibold inline-flex items-center gap-1 whitespace-nowrap"
                       style={{
                         backgroundColor: 'var(--app-sage-bg)',
                         borderColor: 'var(--app-sage-border)',
                         color: 'var(--app-sage)',
                       }}
                     >
-                      <Sparkles className="w-3 h-3" />
-                      <span>
-                        {lang === 'en'
-                          ? `Apportioned: ${apportionedCount}`
-                          : `家事按分 ${apportionedCount}件適用`}
-                      </span>
-                    </span>
-                  )}
-                  {privateCount > 0 && (
-                    <span
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border"
-                      style={{
-                        backgroundColor: 'var(--app-ochre-bg)',
-                        borderColor: 'var(--app-ochre-border)',
-                        color: 'var(--app-ochre)',
-                      }}
-                    >
-                      <ShieldAlert className="w-3 h-3" />
-                      <span>
-                        {cardMode === 'personal_mixed'
-                          ? lang === 'en'
-                            ? `Private auto-excluded: ${privateExcludedCount}/${privateCount}`
-                            : `私用候補 ${privateExcludedCount}/${privateCount}件を除外中`
-                          : lang === 'en'
-                            ? `Private → Drawings: ${privateCount}`
-                            : `私用候補 ${privateCount}件（事業主貸）`}
-                      </span>
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                      <span>{lang === 'en' ? `Split ${apportionedCount}` : `按分 ${apportionedCount}`}</span>
                     </span>
                   )}
                 </div>
-              )}
-            </div>
+                <div className="text-right leading-tight shrink-0 tabular-nums">
+                  <div className="text-[10px] text-[var(--app-text-muted)]">
+                    {selectedCount}/{entries.length}{t.countUnit ? ` ${t.countUnit}` : ''}
+                  </div>
+                  <strong className="font-mono text-sm font-bold text-[var(--app-text)]">
+                    ¥{selectedTotal.toLocaleString()}
+                  </strong>
+                </div>
+              </div>
 
-            {/* Action Bar */}
-            <div className="bg-[var(--app-surface-subtle)] border-b border-[var(--app-border)] px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shrink-0 text-xs">
-              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    playFeedback('tap');
-                    const allSelected = entries.every(e => e.selected);
-                    onChangeEntries(prev => (prev ? prev.map(e => ({ ...e, selected: !allSelected })) : null));
-                  }}
-                  className="min-h-[36px] px-3 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-[var(--app-text)] font-semibold tap-scale cursor-pointer"
-                >
-                  {entries.every(e => e.selected) ? t.deselectAllBtn : t.selectAllBtn}
-                </button>
-                {privateCount > 0 && cardMode === 'personal_mixed' && (
-                  <button
-                    type="button"
-                    onClick={uncheckAllPrivateCandidates}
-                    className="min-h-[36px] px-3 rounded-xl border font-semibold inline-flex items-center gap-1 tap-scale cursor-pointer"
-                    style={{
-                      backgroundColor: 'var(--app-ochre-bg)',
-                      borderColor: 'var(--app-ochre-border)',
-                      color: 'var(--app-ochre)',
-                    }}
-                  >
-                    <ShieldAlert className="w-3.5 h-3.5" />
-                    <span>{lang === 'en' ? 'Exclude Private' : '私用候補を外す'}</span>
-                  </button>
-                )}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-0.5 px-0.5">
+                <span className="text-[10px] font-bold text-[var(--app-text-muted)] whitespace-nowrap pr-0.5">
+                  {lang === 'en' ? 'Tax' : lang === 'ko' ? '소비세' : lang === 'zh' ? '消费税' : '消費税'}
+                </span>
                 <button
                   type="button"
                   onClick={() => appendTaxNoteBatch(10)}
-                  className="min-h-[36px] px-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text-secondary)] font-semibold inline-flex items-center gap-1 tap-scale cursor-pointer"
+                  className="h-8 px-3 rounded-full border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text-secondary)] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 tap-scale cursor-pointer"
                 >
-                  <Percent className="w-3.5 h-3.5" />
+                  <Percent className="w-3 h-3" />
                   <span>{t.batchTaxMemo10}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => splitTaxIntoTwoRowsBatch(10)}
-                  className="min-h-[36px] px-2.5 rounded-xl border font-semibold inline-flex items-center gap-1 tap-scale cursor-pointer"
+                  className="h-8 px-3 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 tap-scale cursor-pointer"
                   style={{
                     backgroundColor: 'var(--app-sage-bg)',
                     borderColor: 'var(--app-sage-border)',
                     color: 'var(--app-sage)',
                   }}
                 >
-                  <Layers className="w-3.5 h-3.5" />
+                  <Layers className="w-3 h-3" />
                   <span>{t.batchTaxSplit10}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => splitTaxIntoTwoRowsBatch(8)}
-                  className="min-h-[36px] px-2.5 rounded-xl border font-semibold inline-flex items-center gap-1 tap-scale cursor-pointer"
+                  className="h-8 px-3 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 tap-scale cursor-pointer"
                   style={{
                     backgroundColor: 'var(--app-ochre-bg)',
                     borderColor: 'var(--app-ochre-border)',
                     color: 'var(--app-ochre)',
                   }}
                 >
-                  <Layers className="w-3.5 h-3.5" />
+                  <Layers className="w-3 h-3" />
                   <span>{t.batchTaxSplit8}</span>
                 </button>
-              </div>
-
-              <div className="flex items-center gap-3 text-[var(--app-text-secondary)]">
-                <span className="tabular-nums">
-                  {t.selectedLabel}: <strong className="text-[var(--app-text)]">{selectedCount}</strong> / {entries.length}
-                  {t.countUnit ? ` ${t.countUnit}` : ''}
-                </span>
-                <span className="tabular-nums">
-                  {t.totalLabel}:{' '}
-                  <strong className="font-mono text-sm font-bold text-[var(--app-text)]">
-                    ¥{selectedTotal.toLocaleString()}
-                  </strong>
-                </span>
               </div>
             </div>
 
             {/* Table Body */}
-            <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-3.5">
+            <div className="p-3 sm:p-5 overflow-y-auto flex-1 space-y-3">
               {hasVisualPreview && (
-                <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)] p-3 space-y-2.5">
+                <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)] p-2.5 sm:p-3 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[var(--app-text)] inline-flex items-center gap-1.5">
                       {previewFileType === 'pdf' && <FileText className="w-3.5 h-3.5 text-[var(--app-accent)]" />}
@@ -469,7 +400,7 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--app-accent)] text-[var(--app-accent-text)] text-[11px] font-bold tap-scale cursor-pointer"
                         >
                           <ZoomIn className="w-3.5 h-3.5" />
-                          <span>{lang === 'en' ? 'Zoom' : '拡大して見る'}</span>
+                          <span>{lang === 'en' ? 'Zoom' : '拡大'}</span>
                         </button>
                       )}
                       <button
@@ -498,32 +429,168 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
                             playFeedback('tap');
                             setZoomOpen(true);
                           }}
-                          className="w-full max-h-[230px] object-contain rounded-lg bg-black/5 border border-[var(--app-border)] cursor-zoom-in"
+                          className="w-full max-h-[48vh] sm:max-h-[420px] object-contain rounded-lg bg-black/5 border border-[var(--app-border)] cursor-zoom-in"
                         />
-                        <div className="mt-1 text-center text-[10px] text-[var(--app-text-muted)]">
-                          {lang === 'en'
-                            ? 'Tap the preview image to zoom in up to 350%.'
-                            : '画像をタップすると最大350%まで拡大して細部を確認できます'}
-                        </div>
                       </div>
                     ) : previewFileType === 'pdf' && previewDataUrl ? (
                       <iframe
                         src={previewDataUrl}
                         title={fileName || 'PDF'}
-                        className="w-full h-[240px] rounded-lg border border-[var(--app-border)] bg-white"
+                        className="w-full h-[48vh] sm:h-[420px] rounded-lg border border-[var(--app-border)] bg-white"
                       />
                     ) : null
                   )}
                 </div>
               )}
 
-              <p className="text-xs text-[var(--app-text-muted)] leading-relaxed">
+              <p className="text-[11px] text-[var(--app-text-muted)] leading-relaxed px-0.5">
                 {lang === 'en'
-                  ? 'Only checked rows are registered. Unchecked private items are skipped. Use 100% / 50% / 30% on any row to adjust business apportionment.'
-                  : '☑ チェックが入っている行だけが帳簿に記帳されます（チェックを外した私用行は記帳されません）。金額下の 100% / 50% / 30% で家事按分も1タップ調整できます。'}
+                  ? 'Only checked rows are saved. 100/50/30% = business share.'
+                  : '☑ の行だけ記帳されます。100/50/30% で家事按分。'}
               </p>
 
-              <div className="border border-[var(--app-border)] rounded-xl overflow-x-auto">
+              {/* Mobile: large, easy-to-edit cards */}
+              <div className="sm:hidden flex flex-col gap-2.5">
+                {entries.map((row, idx) => {
+                  const currentRate = row.apportionmentRate ?? 100;
+                  const origAmt = row.originalAmount ?? row.debitAmount;
+                  const isApportioned = currentRate < 100 && origAmt > 0;
+                  const isRevenue =
+                    row.creditAccount === '売上' ||
+                    row.creditAccount === '賃貸料収入' ||
+                    row.creditAccount === '雑収入';
+                  const update = (patch: Partial<ParsedFileEntryDraft>) =>
+                    onChangeEntries(prev => (prev ? prev.map((it, i) => (i === idx ? { ...it, ...patch } : it)) : null));
+                  return (
+                    <div
+                      key={`m-${idx}`}
+                      className={`rounded-2xl border p-3 flex flex-col gap-2 transition-opacity ${
+                        row.selected
+                          ? 'bg-[var(--app-surface)] border-[var(--app-border-strong)]'
+                          : 'bg-[var(--app-surface-subtle)] border-[var(--app-border)] opacity-55'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={row.selected}
+                          onChange={(e) => {
+                            playFeedback('tap');
+                            update({ selected: e.target.checked });
+                          }}
+                          className="w-5 h-5 accent-[var(--app-accent)] cursor-pointer shrink-0"
+                          aria-label={t.selectCol}
+                        />
+                        <input
+                          type="date"
+                          value={row.date}
+                          onChange={(e) => update({ date: e.target.value })}
+                          className="flex-1 min-w-0 h-11 px-2.5 rounded-xl app-input font-mono tabular-nums text-[15px]"
+                        />
+                        <div className="relative w-[44%] shrink-0">
+                          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--app-text-muted)] text-sm pointer-events-none">¥</span>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            value={row.debitAmount || ''}
+                            onChange={(e) => {
+                              const val = Number(e.target.value) || 0;
+                              update({
+                                debitAmount: val,
+                                creditAmount: val,
+                                originalAmount: val,
+                                apportionmentRate: 100,
+                                description: stripApportionmentMemo(row.description),
+                              });
+                            }}
+                            className="w-full h-11 pl-6 pr-2.5 rounded-xl app-input font-mono tabular-nums text-right text-base font-bold"
+                          />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] font-semibold text-[var(--app-text-muted)] px-1">{t.thDebit}</span>
+                          <select
+                            value={row.debitAccount}
+                            onChange={(e) => update({ debitAccount: e.target.value })}
+                            className="w-full h-11 px-2.5 rounded-xl app-input text-[15px] font-semibold"
+                          >
+                            {ACCOUNT_LIST.map(acc => (
+                              <option key={acc.name} value={acc.name}>{accountName(acc.name)}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] font-semibold text-[var(--app-text-muted)] px-1">{t.thCredit}</span>
+                          <select
+                            value={row.creditAccount}
+                            onChange={(e) => update({ creditAccount: e.target.value })}
+                            className="w-full h-11 px-2.5 rounded-xl app-input text-[15px] font-semibold"
+                          >
+                            {ACCOUNT_LIST.map(acc => (
+                              <option key={acc.name} value={acc.name}>{accountName(acc.name)}</option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                      <input
+                        type="text"
+                        value={row.description}
+                        placeholder={t.thDescription}
+                        onChange={(e) => update({ description: e.target.value })}
+                        className="w-full h-11 px-3 rounded-xl app-input text-[15px]"
+                      />
+                      {((!isRevenue && origAmt > 0 && row.debitAccount !== '事業主貸') || row.isPrivateCandidate || isApportioned) && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {!isRevenue && origAmt > 0 && row.debitAccount !== '事業主貸' &&
+                            [100, 50, 30].map((pct) => {
+                              const active = currentRate === pct;
+                              return (
+                                <button
+                                  key={pct}
+                                  type="button"
+                                  onClick={() => {
+                                    playFeedback('tap');
+                                    onChangeEntries(prev =>
+                                      prev ? prev.map((it, i) => (i === idx ? applyApportionmentRateToDraft(it, pct, lang) : it)) : null
+                                    );
+                                  }}
+                                  className={`h-8 min-w-[48px] px-2 rounded-lg text-xs font-mono font-bold border transition-colors cursor-pointer ${
+                                    active
+                                      ? 'border-[var(--app-accent)] bg-[var(--app-accent)] text-[var(--app-accent-text)]'
+                                      : 'border-[var(--app-border)] bg-[var(--app-surface-subtle)] text-[var(--app-text-muted)]'
+                                  }`}
+                                >
+                                  {pct}%
+                                </button>
+                              );
+                            })}
+                          {row.isPrivateCandidate && (
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold border"
+                              style={{
+                                backgroundColor: 'var(--app-ochre-bg)',
+                                borderColor: 'var(--app-ochre-border)',
+                                color: 'var(--app-ochre)',
+                              }}
+                            >
+                              <ShieldAlert className="w-3 h-3" />
+                              {lang === 'en' ? 'Private?' : `私用？${row.privateReason ? `（${row.privateReason}）` : ''}`}
+                            </span>
+                          )}
+                          {isApportioned && (
+                            <span className="text-[11px] text-[var(--app-text-muted)] font-mono tabular-nums">
+                              {lang === 'en' ? `of ¥${origAmt.toLocaleString()}` : `元¥${origAmt.toLocaleString()}`}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="hidden sm:block border border-[var(--app-border)] rounded-xl overflow-x-auto">
                 <table className="w-full text-left text-xs border-collapse min-w-[760px]">
                   <thead>
                     <tr className="bg-[var(--app-surface-subtle)] text-[var(--app-text-muted)] font-semibold border-b border-[var(--app-border)]">
@@ -727,11 +794,11 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
             </div>
 
             {/* Footer */}
-            <div className="px-5 py-4 pb-safe border-t border-[var(--app-border)] bg-[var(--app-surface-subtle)] flex flex-col sm:flex-row items-center justify-end gap-2.5 shrink-0">
+            <div className="px-3.5 sm:px-5 pt-3 pb-safe border-t border-[var(--app-border)] bg-[var(--app-surface-subtle)] flex flex-row items-center justify-end gap-2.5 shrink-0">
               <button
                 type="button"
                 onClick={onClose}
-                className="w-full sm:w-auto min-h-[46px] px-5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-[var(--app-text-secondary)] font-semibold text-sm tap-scale cursor-pointer"
+                className="flex-1 sm:flex-none min-h-[48px] px-5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-[var(--app-text-secondary)] font-semibold text-sm whitespace-nowrap tap-scale cursor-pointer"
               >
                 {t.cancelBtn}
               </button>
@@ -739,9 +806,9 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
                 type="button"
                 disabled={selectedCount === 0}
                 onClick={onConfirmBatch}
-                className="w-full sm:w-auto min-h-[46px] px-6 rounded-xl bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-text)] font-bold text-sm inline-flex items-center justify-center gap-2 disabled:opacity-45 tap-scale cursor-pointer"
+                className="flex-[2] sm:flex-none min-h-[48px] px-6 rounded-xl bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-text)] font-bold text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-45 tap-scale cursor-pointer"
               >
-                <Check className="w-4 h-4" />
+                <Check className="w-4 h-4 shrink-0" />
                 <span>{t.batchConfirmBtn(selectedCount)}</span>
               </button>
             </div>

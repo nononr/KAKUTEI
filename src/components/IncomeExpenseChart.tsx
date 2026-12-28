@@ -294,8 +294,8 @@ export const IncomeExpenseChart: React.FC<IncomeExpenseChartProps> = ({
     >
       {/* Header Row */}
       <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0 flex items-center gap-2 flex-wrap">
-          <h3 className="font-bold text-[var(--app-text)] text-xs sm:text-sm whitespace-nowrap">
+        <div className="min-w-0 flex items-center gap-1.5">
+          <h3 className="font-bold text-[var(--app-text)] text-xs sm:text-sm truncate">
             {selectedFiscalYear === 'all' ? copy.titleYearly : copy.titleMonthly(selectedFiscalYear)}
           </h3>
           {selectedFiscalYear !== 'all' && selectedMonth !== 'all' && onSelectMonth && (
@@ -321,14 +321,16 @@ export const IncomeExpenseChart: React.FC<IncomeExpenseChartProps> = ({
                 playFeedback('tap');
                 setChartMode('bar');
               }}
+              title={copy.modeBar}
+              aria-label={copy.modeBar}
               className={`h-[28px] px-2 rounded-md inline-flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer ${
                 chartMode === 'bar'
                   ? 'bg-[var(--app-surface)] text-[var(--app-text)] shadow-xs border border-[var(--app-border)]'
                   : 'text-[var(--app-text-secondary)] hover:text-[var(--app-text)]'
               }`}
             >
-              <BarChart3 className="w-3 h-3" />
-              <span>{copy.modeBar}</span>
+              <BarChart3 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{copy.modeBar}</span>
             </button>
             <button
               type="button"
@@ -336,14 +338,16 @@ export const IncomeExpenseChart: React.FC<IncomeExpenseChartProps> = ({
                 playFeedback('tap');
                 setChartMode('cumulative');
               }}
+              title={copy.modeCumulative}
+              aria-label={copy.modeCumulative}
               className={`h-[28px] px-2 rounded-md inline-flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer ${
                 chartMode === 'cumulative'
                   ? 'bg-[var(--app-surface)] text-[var(--app-text)] shadow-xs border border-[var(--app-border)]'
                   : 'text-[var(--app-text-secondary)] hover:text-[var(--app-text)]'
               }`}
             >
-              <TrendingUp className="w-3 h-3" />
-              <span>{copy.modeCumulative}</span>
+              <TrendingUp className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{copy.modeCumulative}</span>
             </button>
           </div>
 
@@ -353,12 +357,12 @@ export const IncomeExpenseChart: React.FC<IncomeExpenseChartProps> = ({
               playFeedback('tap');
               onHide();
             }}
-            className="h-[32px] px-2.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-subtle)] hover:bg-[var(--app-surface-muted)] text-[11px] font-semibold text-[var(--app-text-secondary)] hover:text-[var(--app-text)] inline-flex items-center gap-1 whitespace-nowrap tap-scale cursor-pointer"
+            className="h-[32px] min-w-[32px] px-2 justify-center rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-subtle)] hover:bg-[var(--app-surface-muted)] text-[11px] font-semibold text-[var(--app-text-secondary)] hover:text-[var(--app-text)] inline-flex items-center gap-1 whitespace-nowrap tap-scale cursor-pointer"
             title={copy.hideBtn}
             aria-label={copy.hideBtn}
           >
             <EyeOff className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">{copy.hideBtn}</span>
+            <span className="hidden md:inline">{copy.hideBtn}</span>
           </button>
         </div>
       </div>

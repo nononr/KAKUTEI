@@ -79,6 +79,7 @@ import { PrintableReport } from './components/PrintableReport';
 import { LegalModal, AoShiroModal } from './components/LegalModals';
 import { KakuteiLogo } from './components/KakuteiLogo';
 import { IncomeExpenseChart } from './components/IncomeExpenseChart';
+import ChartCollapsedBar from './components/ChartCollapsedBar';
 import { BalanceErrorPanel } from './components/BalanceErrorPanel';
 import { SwipeableMobileRow } from './components/SwipeableMobileRow';
 import { AccountDropdown } from './components/AccountDropdown';
@@ -2280,7 +2281,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 16, scale: 0.96 }}
               transition={{ duration: 0.22, ease: 'easeOut' }}
-              className="fixed bottom-[calc(env(safe-area-inset-bottom,0px)+76px)] md:bottom-6 inset-x-3 md:left-1/2 md:right-auto md:-translate-x-1/2 z-[90] md:w-full md:max-w-md"
+              className="fixed bottom-[calc(var(--bottom-ui)+92px)] md:bottom-[calc(var(--ad-banner-h)+24px)] inset-x-3 md:left-1/2 md:right-auto md:-translate-x-1/2 z-[90] md:w-full md:max-w-md"
               role="status"
               aria-live="polite"
             >
@@ -2376,7 +2377,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
         </header>
 
         {/* Main Content Container (Minimal, compact on mobile, balanced on desktop) */}
-        <main className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 lg:px-8 pt-3 sm:pt-5 pb-24 md:pb-10 flex flex-col gap-3.5 sm:gap-5">
+        <main className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 lg:px-8 pt-3 sm:pt-5 pb-6 md:pb-10 flex flex-col gap-3.5 sm:gap-5">
           {/* --- KPI & PERIOD STRIP (Compact, crisp typography, zero awkward line breaks) --- */}
           <motion.section
             initial={{ opacity: 0, y: 8 }}
@@ -2611,14 +2612,24 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                 className="flex flex-col gap-3 sm:gap-4"
               >
                 {/* Toggleable Income & Expense Cashflow Chart */}
-                <AnimatePresence initial={false}>
-                  {userSettings.showIncomeChart && (
+                <AnimatePresence initial={false} mode="wait">
+                  {userSettings.showIncomeChart ? (
                     <IncomeExpenseChart
+                      key="journal-chart"
                       entries={activeEntries}
                       selectedFiscalYear={selectedFiscalYear}
                       selectedMonth={selectedMonth}
                       onSelectMonth={(monthKey) => setSelectedMonth(monthKey)}
                       onHide={() => setShowIncomeChart(false)}
+                    />
+                  ) : (
+                    <ChartCollapsedBar
+                      key="journal-chart-collapsed"
+                      lang={lang}
+                      onShow={() => {
+                        playFeedback('tap');
+                        setShowIncomeChart(true);
+                      }}
                     />
                   )}
                 </AnimatePresence>
@@ -2785,28 +2796,6 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                     )}
                   </div>
                   <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 flex-wrap justify-end">
-                    {!selectionMode && !userSettings.showIncomeChart && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playFeedback('tap');
-                          setShowIncomeChart(true);
-                        }}
-                        className="h-[28px] px-2.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[11px] font-semibold text-[var(--app-text-secondary)] hover:text-[var(--app-text)] inline-flex items-center gap-1 whitespace-nowrap tap-scale cursor-pointer"
-                      >
-                        <BarChart3 className="w-3 h-3" />
-                        <span>
-                          {lang === 'en'
-                            ? 'Show Chart'
-                            : lang === 'ko'
-                              ? '그래프 표시'
-                              : lang === 'zh'
-                                ? '显示收支图'
-                                : '収支グラフ'}
-                        </span>
-                      </button>
-                    )}
-
                     {/* 1-tap Monthly Folding / Collapse All Toggle */}
                     {!selectionMode && filteredEntries.length > 0 && (
                       groupByMode === 'none' ? (
@@ -2875,17 +2864,6 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                               )}
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              playFeedback('tap');
-                              setGroupByMode('none');
-                              setCollapsedGroups(new Set());
-                            }}
-                            className="h-[28px] px-2 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[11px] font-semibold text-[var(--app-text-muted)] hover:text-[var(--app-text)] whitespace-nowrap tap-scale cursor-pointer"
-                          >
-                            {lang === 'en' ? 'Flat' : lang === 'ko' ? '해제' : lang === 'zh' ? '取消分组' : '一覧に戻す'}
-                          </button>
                         </>
                       )
                     )}
@@ -3081,7 +3059,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.22 }}
-                className="flex flex-col gap-4 sm:gap-5"
+                className="flex flex-col gap-3 sm:gap-4"
               >
                 {/* Monthly cumulative B/S explanation banner when filtering by single month */}
                 {selectedMonth !== 'all' && selectedFiscalYear !== 'all' && (
@@ -3099,8 +3077,8 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                 )}
 
                 {/* Executive 3-Card Financial Summary */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
-                  <div className="app-card p-4 sm:p-5 rounded-2xl flex flex-col gap-2.5">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div className="app-card p-3.5 sm:p-5 rounded-2xl flex flex-col gap-2">
                     <span className="text-[11px] font-bold tracking-wide text-[var(--app-text-muted)] whitespace-nowrap">
                       {t.plSummaryTitle}
                     </span>
@@ -3129,7 +3107,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                     </div>
                   </div>
 
-                  <div className="app-card p-4 sm:p-5 rounded-2xl flex flex-col gap-2.5">
+                  <div className="app-card p-3.5 sm:p-5 rounded-2xl flex flex-col gap-2">
                     <span className="text-[11px] font-bold tracking-wide text-[var(--app-text-muted)] whitespace-nowrap">
                       {t.bsLeftSummaryTitle}
                     </span>
@@ -3155,7 +3133,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                     </div>
                   </div>
 
-                  <div className="app-card p-4 sm:p-5 rounded-2xl flex flex-col gap-2.5">
+                  <div className="app-card p-3.5 sm:p-5 rounded-2xl flex flex-col gap-2">
                     <span className="text-[11px] font-bold tracking-wide text-[var(--app-text-muted)] whitespace-nowrap">
                       {t.bsRightSummaryTitle}
                     </span>
@@ -3192,27 +3170,13 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                     onHide={() => setShowIncomeChart(false)}
                   />
                 ) : (
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playFeedback('tap');
-                        setShowIncomeChart(true);
-                      }}
-                      className="min-h-[34px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-[11px] sm:text-xs font-semibold text-[var(--app-text-secondary)] hover:text-[var(--app-text)] inline-flex items-center gap-1.5 tap-scale cursor-pointer whitespace-nowrap"
-                    >
-                      <BarChart3 className="w-3.5 h-3.5" />
-                      <span>
-                        {lang === 'en'
-                          ? 'Show Cashflow Chart'
-                          : lang === 'ko'
-                            ? '수지 그래프 표시'
-                            : lang === 'zh'
-                              ? '显示收支图表'
-                              : '収支グラフを表示'}
-                      </span>
-                    </button>
-                  </div>
+                  <ChartCollapsedBar
+                    lang={lang}
+                    onShow={() => {
+                      playFeedback('tap');
+                      setShowIncomeChart(true);
+                    }}
+                  />
                 )}
 
                 {/* Top 5 Expenses Chart */}
@@ -3220,7 +3184,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                   <span className="text-[11px] font-bold text-[var(--app-text-muted)] tracking-wide">
                     {t.topExpensesCategory}
                   </span>
-                  <h3 className="font-bold text-[var(--app-text)] text-sm sm:text-base mt-0.5 mb-4">
+                  <h3 className="font-bold text-[var(--app-text)] text-sm sm:text-base mt-0.5 mb-3">
                     {t.topExpensesTitle}
                   </h3>
 
@@ -4053,7 +4017,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
 
         {/* Footer (Theme-coordinated, minimal) */}
         <footer
-          className="mt-auto border-t pb-24 md:pb-12 print:hidden"
+          className="mt-auto border-t pb-[calc(var(--bottom-ui)+84px)] md:pb-[calc(var(--ad-banner-h)+32px)] print:hidden"
           style={{
             backgroundColor: 'var(--app-footer-bg)',
             borderColor: 'var(--app-footer-border)',
@@ -4122,7 +4086,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 16, scale: 0.97 }}
               transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="fixed bottom-[calc(env(safe-area-inset-bottom,0px)+20px)] md:bottom-7 inset-x-3 md:left-1/2 md:right-auto md:-translate-x-1/2 md:w-full md:max-w-lg z-40 print:hidden"
+              className="fixed bottom-[calc(var(--bottom-ui)+20px)] md:bottom-[calc(var(--ad-banner-h)+28px)] inset-x-3 md:left-1/2 md:right-auto md:-translate-x-1/2 md:w-full md:max-w-lg z-40 print:hidden"
             >
               <div className="app-surface rounded-2xl border border-[var(--app-border-strong)] shadow-2xl px-3 py-2 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -4171,7 +4135,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           <button
             type="button"
             onClick={() => openQuickSheet('manual')}
-            className="inline-flex fixed bottom-[calc(env(safe-area-inset-bottom,0px)+28px)] right-5 md:bottom-8 md:right-8 z-40 w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-text)] items-center justify-center shadow-lg tap-scale cursor-pointer print:hidden"
+            className="inline-flex fixed bottom-[calc(var(--bottom-ui)+20px)] right-4 md:bottom-[calc(var(--ad-banner-h)+32px)] md:right-8 z-40 w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-text)] items-center justify-center shadow-lg tap-scale cursor-pointer print:hidden"
             aria-label={t.addEntryBtn}
             title={t.addEntryBtn}
           >

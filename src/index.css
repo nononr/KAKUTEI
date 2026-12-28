@@ -303,8 +303,20 @@
 .pt-safe {
   padding-top: env(safe-area-inset-top, 0px);
 }
+/*
+ * 画面下部の広告バナー予約領域。
+ * 広告を入れる時は <html class="ads-on"> を付ける（または --ad-banner-h を上書き）だけで、
+ * FAB・トースト・一括操作バー・ボトムシート・フッターが自動で広告の上に退避する。
+ */
+:root {
+  --ad-banner-h: 0px;
+  --bottom-ui: calc(env(safe-area-inset-bottom, 0px) + var(--ad-banner-h));
+}
+html.ads-on {
+  --ad-banner-h: 60px;
+}
 .pb-safe {
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: calc(var(--bottom-ui) + 12px);
 }
 
 .tabular-nums {

@@ -805,7 +805,7 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
                   )}
                 </div>
 
-                <div className="shrink-0 px-5 pt-3.5 pb-[calc(env(safe-area-inset-bottom,0px)+24px)] border-t border-[var(--app-border)] bg-[var(--app-surface)] flex items-center gap-2.5">
+                <div className="shrink-0 px-5 pt-3.5 pb-[calc(var(--bottom-ui)+24px)] border-t border-[var(--app-border)] bg-[var(--app-surface)] flex items-center gap-2.5">
                   {editingEntry && onDeleteEntry && (
                     <button
                       type="button"
@@ -831,7 +831,7 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
             )}
 
             {mode === 'ai' && !editingEntry && (
-              <div className="flex-1 overflow-y-auto px-5 pt-4 pb-[calc(env(safe-area-inset-bottom,0px)+32px)] space-y-5">
+              <div className="flex-1 overflow-y-auto px-5 pt-4 pb-[calc(var(--bottom-ui)+32px)] space-y-5">
                 {aiQuota && (
                   <div
                     className={`rounded-2xl px-3.5 py-2.5 border flex items-center justify-between gap-2 text-xs ${
@@ -1068,7 +1068,7 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
             )}
 
             {mode === 'file' && !editingEntry && (
-              <div className="flex-1 overflow-y-auto px-5 pt-5 pb-[calc(env(safe-area-inset-bottom,0px)+32px)] space-y-4">
+              <div className="flex-1 overflow-y-auto px-5 pt-5 pb-[calc(var(--bottom-ui)+32px)] space-y-4">
                 {aiQuota && (
                   <div
                     className={`rounded-2xl px-3.5 py-2.5 border flex items-center justify-between gap-2 text-xs ${
