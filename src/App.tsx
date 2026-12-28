@@ -3509,10 +3509,10 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.22 }}
-                className="flex flex-col gap-4 sm:gap-5"
+                className="flex flex-col gap-3 sm:gap-4"
               >
                 {/* Sub-navigation */}
-                <div className="app-card p-3.5 sm:p-5 rounded-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="app-card p-3 sm:p-4 rounded-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
                   <div className="min-w-0">
                     <h2 className="font-bold text-[var(--app-text)] text-sm sm:text-base flex items-center gap-1.5">
                       <BookOpen className="w-4 h-4 text-[var(--app-text-muted)] shrink-0" />
@@ -3562,8 +3562,8 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
 
                 {/* MODE 1: SALES LEDGER (売上帳 — 売上/雑収入を正しく集計) */}
                 {ledgerMode === 'sales' && (
-                  <div className="flex flex-col gap-3.5 sm:gap-4">
-                    <div className="app-card rounded-2xl p-4 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-6">
+                  <div className="flex flex-col gap-3">
+                    <div className="app-card rounded-2xl p-3.5 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-5">
                       <div className="min-w-0 space-y-1">
                         <div className="flex items-center gap-2">
                           <h3 className="text-sm sm:text-base font-bold text-[var(--app-text)] leading-tight">
@@ -3621,16 +3621,36 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                                 const amount = isCreditRev ? row.creditAmount : -row.debitAmount;
                                 const revAcc = isCreditRev ? row.creditAccount : row.debitAccount;
                                 const counterAcc = isCreditRev ? row.debitAccount : row.creditAccount;
+                                const revBadge = getAccountBadgeTheme(revAcc);
+                                const counterBadge = getAccountBadgeTheme(counterAcc);
                                 return (
                                   <tr key={row.id} className="hover:bg-[var(--app-surface-subtle)]">
                                     <td className="py-2.5 px-3.5 sm:px-4 font-mono tabular-nums text-[11px] sm:text-xs text-[var(--app-text-muted)] whitespace-nowrap">
                                       {row.date}
                                     </td>
-                                    <td className="py-2.5 px-3 font-bold whitespace-nowrap" style={{ color: 'var(--app-sage)' }}>
-                                      {accountName(revAcc)}
+                                    <td className="py-2.5 px-3 whitespace-nowrap">
+                                      <span
+                                        className="inline-block px-2 py-0.5 rounded-md text-[11px] font-bold border"
+                                        style={{
+                                          color: revBadge.text,
+                                          backgroundColor: revBadge.bg,
+                                          borderColor: revBadge.border,
+                                        }}
+                                      >
+                                        {accountName(revAcc)}
+                                      </span>
                                     </td>
-                                    <td className="py-2.5 px-3 text-[var(--app-text-secondary)] font-medium whitespace-nowrap">
-                                      {accountName(counterAcc)}
+                                    <td className="py-2.5 px-3 whitespace-nowrap">
+                                      <span
+                                        className="inline-block px-2 py-0.5 rounded-md text-[11px] font-bold border"
+                                        style={{
+                                          color: counterBadge.text,
+                                          backgroundColor: counterBadge.bg,
+                                          borderColor: counterBadge.border,
+                                        }}
+                                      >
+                                        {accountName(counterAcc)}
+                                      </span>
                                     </td>
                                     <td
                                       className="py-2.5 px-3 text-right font-mono tabular-nums font-bold whitespace-nowrap"
@@ -3652,8 +3672,8 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
 
                 {/* MODE 2: EXPENSE LEDGER (経費帳) */}
                 {ledgerMode === 'expense' && (
-                  <div className="flex flex-col gap-3.5 sm:gap-4">
-                    <div className="app-card rounded-2xl p-4 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-6">
+                  <div className="flex flex-col gap-3">
+                    <div className="app-card rounded-2xl p-3.5 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-5">
                       <div className="min-w-0 space-y-1">
                         <div className="flex items-center gap-2">
                           <h3 className="text-sm sm:text-base font-bold text-[var(--app-text)] leading-tight">
@@ -3711,6 +3731,8 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                                 const amount = isDebitExp ? row.debitAmount : -row.creditAmount;
                                 const expAcc = isDebitExp ? row.debitAccount : row.creditAccount;
                                 const payAcc = isDebitExp ? row.creditAccount : row.debitAccount;
+                                const expBadge = getAccountBadgeTheme(expAcc);
+                                const payBadge = getAccountBadgeTheme(payAcc);
                                 return (
                                   <tr key={row.id} className="hover:bg-[var(--app-surface-subtle)]">
                                     <td className="py-2.5 px-3.5 sm:px-4 font-mono tabular-nums text-[11px] sm:text-xs text-[var(--app-text-muted)] whitespace-nowrap">
@@ -3718,17 +3740,28 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                                     </td>
                                     <td className="py-2.5 px-3 whitespace-nowrap">
                                       <span
-                                        className="px-2 py-0.5 rounded-md text-[11px] font-bold border"
+                                        className="inline-block px-2 py-0.5 rounded-md text-[11px] font-bold border"
                                         style={{
-                                          color: 'var(--app-clay)',
-                                          backgroundColor: 'var(--app-clay-bg)',
-                                          borderColor: 'var(--app-clay-border)',
+                                          color: expBadge.text,
+                                          backgroundColor: expBadge.bg,
+                                          borderColor: expBadge.border,
                                         }}
                                       >
                                         {accountName(expAcc)}
                                       </span>
                                     </td>
-                                    <td className="py-2.5 px-3 text-[var(--app-text-secondary)] font-medium whitespace-nowrap">{accountName(payAcc)}</td>
+                                    <td className="py-2.5 px-3 whitespace-nowrap">
+                                      <span
+                                        className="inline-block px-2 py-0.5 rounded-md text-[11px] font-bold border"
+                                        style={{
+                                          color: payBadge.text,
+                                          backgroundColor: payBadge.bg,
+                                          borderColor: payBadge.border,
+                                        }}
+                                      >
+                                        {accountName(payAcc)}
+                                      </span>
+                                    </td>
                                     <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-[var(--app-text)] whitespace-nowrap">
                                       ¥{amount.toLocaleString()}
                                     </td>
@@ -3746,8 +3779,8 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
 
                 {/* MODE 3: GENERAL LEDGER / BANK / CASH */}
                 {(ledgerMode === 'general' || ledgerMode === 'bank' || ledgerMode === 'cash') && (
-                  <div className="flex flex-col gap-3.5 sm:gap-4">
-                    <div className="app-card p-4 sm:p-5 rounded-2xl space-y-3">
+                  <div className="flex flex-col gap-3">
+                    <div className="app-card p-3.5 sm:p-4 rounded-2xl space-y-2.5">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="min-w-0">
                           <h3 className="font-bold text-[var(--app-text)] text-sm sm:text-base">
@@ -3776,7 +3809,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                         </div>
                       </div>
 
-                      <div className="bg-[var(--app-surface-subtle)] px-3.5 py-2.5 rounded-xl border border-[var(--app-border)] text-[11px] sm:text-xs text-[var(--app-text-secondary)] leading-relaxed">
+                      <div className="bg-[var(--app-surface-subtle)] px-3 py-2 rounded-xl border border-[var(--app-border)] text-[11px] sm:text-xs text-[var(--app-text-secondary)] leading-snug">
                         <strong className="text-[var(--app-text)] mr-1.5">{accountName(ledgerAccount)}</strong>
                         <span>{accountDesc(ledgerAccount)}</span>
                       </div>
@@ -3813,13 +3846,23 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                               ledgerDisplayRows.map((row) => {
                                 const isDebited = row.debitAccount === ledgerAccount;
                                 const counterAccount = isDebited ? row.creditAccount : row.debitAccount;
+                                const counterBadge = getAccountBadgeTheme(counterAccount);
                                 return (
                                   <tr key={row.id} className="hover:bg-[var(--app-surface-subtle)]">
                                     <td className="py-2.5 px-3.5 sm:px-4 font-mono tabular-nums text-[11px] sm:text-xs text-[var(--app-text-muted)] whitespace-nowrap">
                                       {row.date}
                                     </td>
-                                    <td className="py-2.5 px-3 font-semibold text-[var(--app-text)] whitespace-nowrap">
-                                      {accountName(counterAccount)}
+                                    <td className="py-2.5 px-3 whitespace-nowrap">
+                                      <span
+                                        className="inline-block px-2 py-0.5 rounded-md text-[11px] font-bold border"
+                                        style={{
+                                          color: counterBadge.text,
+                                          backgroundColor: counterBadge.bg,
+                                          borderColor: counterBadge.border,
+                                        }}
+                                      >
+                                        {accountName(counterAccount)}
+                                      </span>
                                     </td>
                                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--app-text-secondary)] whitespace-nowrap">
                                       {isDebited ? `¥${row.debitAmount.toLocaleString()}` : '—'}
