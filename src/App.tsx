@@ -3994,26 +3994,26 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                 transition={{ duration: 0.22 }}
                 className="flex flex-col gap-4 sm:gap-5"
               >
-                <div className="rounded-2xl p-4 sm:p-6 bg-[var(--app-accent)] text-[var(--app-accent-text)] flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm">
-                  <div className="flex items-start gap-3">
-                    <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white/12 flex items-center justify-center shrink-0">
+                <div className="rounded-2xl p-4 sm:p-5 bg-[var(--app-accent)] text-[var(--app-accent-text)] flex flex-col md:flex-row md:items-center justify-between gap-3.5 shadow-sm">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-white/12 flex items-center justify-center shrink-0">
                       <FolderArchive className="w-5 h-5" />
                     </div>
-                    <div className="space-y-1 min-w-0">
+                    <div className="space-y-0.5 min-w-0">
                       <span className="text-[11px] font-semibold opacity-80 block">
                         {t.docsRetentionBadge}
                       </span>
                       <h2 className="text-base sm:text-lg font-bold tracking-tight">{t.docsTitle}</h2>
-                      <p className="text-[11px] sm:text-xs opacity-80 max-w-2xl leading-relaxed">
+                      <p className="text-[11px] sm:text-xs opacity-80 max-w-2xl leading-snug">
                         {t.docsSubtitle}
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <div className="grid grid-cols-2 md:flex items-center gap-2.5 w-full md:w-auto shrink-0">
                     <button
                       type="button"
                       onClick={handleTriggerCameraCapture}
-                      className="min-h-[40px] sm:min-h-[44px] px-4 bg-[var(--app-surface)] text-[var(--app-text)] font-bold text-xs sm:text-sm rounded-xl inline-flex items-center justify-center gap-1.5 tap-scale cursor-pointer shrink-0 whitespace-nowrap"
+                      className="w-full md:w-auto min-h-[44px] px-3.5 sm:px-4 bg-[var(--app-surface)] text-[var(--app-text)] font-bold text-xs sm:text-sm rounded-xl inline-flex items-center justify-center gap-1.5 tap-scale cursor-pointer whitespace-nowrap"
                     >
                       <Camera className="w-4 h-4 shrink-0" />
                       <span>
@@ -4032,7 +4032,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                         playFeedback('tap');
                         documentFileInputRef.current?.click();
                       }}
-                      className="min-h-[40px] sm:min-h-[44px] px-3.5 bg-white/15 hover:bg-white/25 text-[var(--app-accent-text)] border border-white/25 font-bold text-xs sm:text-sm rounded-xl inline-flex items-center justify-center gap-1.5 tap-scale cursor-pointer shrink-0 whitespace-nowrap"
+                      className="w-full md:w-auto min-h-[44px] px-3.5 sm:px-4 bg-white/15 hover:bg-white/25 text-[var(--app-accent-text)] border border-white/25 font-bold text-xs sm:text-sm rounded-xl inline-flex items-center justify-center gap-1.5 tap-scale cursor-pointer whitespace-nowrap"
                     >
                       <FileUp className="w-4 h-4 shrink-0" />
                       <span>{t.docsAddBtn}</span>

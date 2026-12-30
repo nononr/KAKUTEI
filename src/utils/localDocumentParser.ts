@@ -382,9 +382,12 @@ const cleanForAmount = (s: string) =>
 
 const extractAmountsFromLine = (line: string, strictCurrencyOnly = false): number[] => {
   const cleaned = cleanForAmount(line);
-  // Explicit currency markers (¥1,280 / ¥500 / 1,280円 / 500円 / 1,280 comma-formatted)
+  // Explicit currency markers:
+  // - Comma-formatted amounts (¥1,280 / 1,280円 / 1,280) up to 100,000,000
+  // - Uncomma'd ¥ amounts capped at 5 digits (<= 99,999) so misread "\4901234" barcodes never pass
+  // - Explicit "円" suffix up to 7 digits
   const matches = cleaned.match(
-    /(?:[¥*※]\s*)?[1-9]\d{0,2}(?:,\d{3})+(?:\s*円)?|(?:¥\s*)[1-9]\d{1,6}(?:\s*円)?|[1-9]\d{1,6}\s*円/g
+    /(?:[¥*※]\s*)?[1-9]\d{0,2}(?:,\d{3})+(?:\s*円)?|(?:¥\s*)[1-9]\d{1,4}(?!\d)(?:\s*円)?|[1-9]\d{1,6}\s*円/g
   );
   const out: number[] = [];
   if (matches) {
@@ -515,28 +518,173 @@ interface ScoredTotalCandidate {
   pageNumber?: number;
 }
 
-/**
- * Corrects a common Japanese receipt OCR glitch where "¥" before a price is misread as a leading
- * digit ("1", "4", "7", "9"), e.g. "¥580" -> "7580" or "¥1,280" -> "11,280", when we have a
- * subtotal or item sum that clearly contradicts the inflated figure.
- */
-function maybeFixLeadingYenMisread(candidate: number, referenceAmount: number): number {
-  if (candidate <= 0 || referenceAmount <= 0) return candidate;
-  // Valid tax-inclusive total should normally be within ~0.9x..1.25x of subtotal
-  if (candidate <= referenceAmount * 1.35) return candidate;
-  const digits = String(candidate);
-  if (digits.length >= 4 && /^[1479]/.test(digits)) {
-    const trimmed = Number(digits.slice(1));
-    if (trimmed >= referenceAmount * 0.9 && trimmed <= referenceAmount * 1.25) {
-      return trimmed;
+interface ReceiptCrossCheckRefs {
+  subtotal: number;
+  invoiceTargetSum: number; // Sum of 10%対象 + 8%対象 (equals true tax-inclusive total on modern JP receipts!)
+  taxSum: number; // Sum of 内消費税 / 消費税等 (implies total is roughly taxSum * 10..14.5)
+  itemLinesSum: number; // Sum of regular item price lines (sanity check when no subtotal/tax)
+}
+
+function extractReceiptCrossCheckRefs(
+  lines: string[],
+  subtotalRe: RegExp,
+  excludeTotalRe: RegExp,
+  anyTotalRe: RegExp
+): ReceiptCrossCheckRefs {
+  let subtotal = 0;
+  let target10 = 0;
+  let target8 = 0;
+  let tax10 = 0;
+  let tax8 = 0;
+  let genericTax = 0;
+  let itemLinesSum = 0;
+  let itemLinesCount = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+
+    // 1. Subtotal
+    if (subtotal === 0 && subtotalRe.test(line) && !excludeTotalRe.test(line)) {
+      let cands = extractAmountsFromLine(line, true);
+      if (cands.length === 0) cands = extractAmountsFromLine(line, false);
+      if (cands.length === 0 && i + 1 < lines.length && !excludeTotalRe.test(lines[i + 1])) {
+        cands = extractAmountsFromLine(lines[i + 1], true);
+      }
+      if (cands.length > 0) subtotal = cands[cands.length - 1];
+    }
+
+    // 2. Invoice tax-rate target lines: e.g. "10%対象 ¥580 (内消費税 ¥52)" or "8%対象 324円"
+    const is10Target = /(?:10\s*%|標準税率)\s*(?:対象|課税|計)/.test(line);
+    const is8Target = /(?:8\s*%|軽減税率)\s*(?:対象|課税|計)/.test(line);
+    if (is10Target || is8Target) {
+      // Split before "(内消費税" / "うち消費税" so target amount and tax amount don't mix
+      const taxSplitIdx = line.search(/(?:[（(]?\s*(?:内消費|うち消費|消費|内税|外税))/);
+      const targetPart = taxSplitIdx >= 0 ? line.slice(0, taxSplitIdx) : line;
+      const taxPart = taxSplitIdx >= 0 ? line.slice(taxSplitIdx) : '';
+
+      let tCands = extractAmountsFromLine(targetPart, true);
+      if (tCands.length === 0) tCands = extractAmountsFromLine(targetPart, false);
+      if (tCands.length > 0) {
+        const tVal = tCands[tCands.length - 1];
+        if (is10Target && target10 === 0) target10 = tVal;
+        if (is8Target && target8 === 0) target8 = tVal;
+      }
+
+      if (taxPart) {
+        let txCands = extractAmountsFromLine(taxPart, true);
+        if (txCands.length === 0) {
+          const smallTax = cleanForAmount(taxPart).match(/(?<!\d)[1-9]\d{0,5}(?!\d)/g);
+          if (smallTax) txCands = smallTax.map((x) => parseInt(x, 10)).filter((v) => v >= 1 && v <= 500000);
+        }
+        if (txCands.length > 0) {
+          const txVal = txCands[txCands.length - 1];
+          if (is10Target && tax10 === 0) tax10 = txVal;
+          if (is8Target && tax8 === 0) tax8 = txVal;
+        }
+      }
+      continue;
+    }
+
+    // 3. Standalone consumption tax line: e.g. "(内消費税等 ¥116)" or "消費税(10%) ¥15,000"
+    if (/(内消費税|うち消費税|消費税等|消費税額|外税額?|内税額?|消費税\s*\(?1?0?8?%?\)?)/.test(line)) {
+      const cleanedTax = cleanForAmount(line);
+      let txCands = extractAmountsFromLine(line, true);
+      if (txCands.length === 0) {
+        const smallTax = cleanedTax.match(/(?<!\d)[1-9]\d{0,5}(?!\d)/g);
+        if (smallTax) txCands = smallTax.map((x) => parseInt(x, 10)).filter((v) => v >= 1 && v <= 500000);
+      }
+      if (txCands.length > 0) {
+        genericTax = Math.max(genericTax, txCands[txCands.length - 1]);
+      }
+      continue;
+    }
+
+    // 4. Regular item price lines (exclude headers/totals/payments/deposits/tax)
+    if (
+      itemLinesCount < 40 &&
+      !excludeTotalRe.test(line) &&
+      !subtotalRe.test(line) &&
+      !anyTotalRe.test(line) &&
+      !/(お預|釣銭|お釣|クレジット|paypay|suica|pasmo|id支払|quicpay|現金|バーコード|登録番号|TEL|電話)/i.test(line)
+    ) {
+      const itemCands = extractAmountsFromLine(line, true);
+      if (itemCands.length > 0) {
+        const price = itemCands[itemCands.length - 1];
+        if (price >= 10 && price <= 99999) {
+          itemLinesSum += price;
+          itemLinesCount++;
+        }
+      }
     }
   }
+
+  const invoiceTargetSum = target10 + target8;
+  const taxSum = tax10 + tax8 > 0 ? tax10 + tax8 : genericTax;
+  return {
+    subtotal,
+    invoiceTargetSum,
+    taxSum,
+    itemLinesSum: itemLinesCount >= 1 ? itemLinesSum : 0,
+  };
+}
+
+/**
+ * Validates a candidate total against cross-check references (invoice target sum, subtotal,
+ * consumption tax implied range, and item lines sum) and auto-fixes common OCR extra-digit glitches:
+ * - Leading digit glitch: "¥580" -> "1580" / "4580" / "7580" / "9580" / "2580"
+ * - Trailing digit glitch: "¥580-" -> "5801" / "5800"
+ */
+function fixExtraDigitGlitch(candidate: number, refs: ReceiptCrossCheckRefs): number {
+  if (candidate <= 0) return candidate;
+
+  const matchesRange = (val: number, low: number, high: number) => val >= low && val <= high;
+
+  const fitsAnyStrongRef = (val: number): boolean => {
+    if (refs.invoiceTargetSum > 0 && matchesRange(val, refs.invoiceTargetSum * 0.96, refs.invoiceTargetSum * 1.04)) {
+      return true;
+    }
+    if (refs.subtotal > 0 && matchesRange(val, refs.subtotal * 0.9, refs.subtotal * 1.16)) {
+      return true;
+    }
+    if (refs.taxSum >= 5 && matchesRange(val, refs.taxSum * 9.5, refs.taxSum * 15.0)) {
+      return true;
+    }
+    if (refs.itemLinesSum > 0 && matchesRange(val, refs.itemLinesSum * 0.92, refs.itemLinesSum * 1.16)) {
+      return true;
+    }
+    return false;
+  };
+
+  // Already consistent with a strong reference -> keep as-is
+  if (fitsAnyStrongRef(candidate)) return candidate;
+
+  const digits = String(candidate);
+  if (digits.length >= 4) {
+    // 1. Try stripping 1 leading digit (classic "¥" misread as 1/2/4/7/9 or item count merged in front)
+    const dropLead1 = Number(digits.slice(1));
+    if (dropLead1 >= 10 && fitsAnyStrongRef(dropLead1)) {
+      return dropLead1;
+    }
+    // 2. Try stripping 1 trailing digit (classic trailing "-" or "円" misread as 0/1)
+    const dropTrail1 = Number(digits.slice(0, -1));
+    if (dropTrail1 >= 10 && fitsAnyStrongRef(dropTrail1)) {
+      return dropTrail1;
+    }
+    // 3. Try stripping 2 leading digits (e.g. "10" or "2点" merged before price)
+    if (digits.length >= 5) {
+      const dropLead2 = Number(digits.slice(2));
+      if (dropLead2 >= 10 && fitsAnyStrongRef(dropLead2)) {
+        return dropLead2;
+      }
+    }
+  }
+
   return candidate;
 }
 
 /**
  * Extracts a single receipt / invoice draft from OCR lines (either a single page or a unified multi-page document)
- * with context-aware date/vendor/total scoring and anti-extra-digit validation.
+ * with context-aware date/vendor/total scoring and 4-way anti-extra-digit cross-checking.
  */
 function parseSingleReceiptFromLines(
   normalizedText: string,
@@ -577,7 +725,7 @@ function parseSingleReceiptFromLines(
     extractedDate = parseJapaneseDateString(normalizedText, fallbackDate) || fallbackDate;
   }
 
-  // 2. Context-scored TOTAL detection (avoids blindly picking the largest number!)
+  // 2. Context-scored TOTAL detection with 4-way cross-checking
   const excludeTotalRe =
     /(お釣|おつり|釣銭|お預|預り|預かり|ポイント|対象額|対象計|対象金額|内消費税|消費税等|うち消費税|消費税額|外税|内税|値引|割引|税率|残高|利用可能|累計|今回獲得|ご利用枠|限度額|繰越|前回|キャッシング|リボ残高)/i;
   const subtotalRe = /(小\s*計|税抜合計|本体合計|商品合計|subtotal)/i;
@@ -586,22 +734,13 @@ function parseSingleReceiptFromLines(
   const midPriorityTotalRe = /(合\s*計|お買い上げ計|計\s*[¥\\0-9]|total)/i;
   const paymentMethodRe =
     /(お買上|お買い上げ|クレジット売上|クレジット決済|現計|現金支払|電子マネー|paypay|quicpay|suica|pasmo)/i;
+  const anyTotalRe = new RegExp(
+    `${highPriorityTotalRe.source}|${midPriorityTotalRe.source}|${paymentMethodRe.source}`,
+    'i'
+  );
 
-  // First detect subtotal (if present) for sanity-checking against leading-digit OCR glitches
-  let detectedSubtotal = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!subtotalRe.test(line) || excludeTotalRe.test(line)) continue;
-    let cands = extractAmountsFromLine(line, true);
-    if (cands.length === 0) cands = extractAmountsFromLine(line, false);
-    if (cands.length === 0 && i + 1 < lines.length && !excludeTotalRe.test(lines[i + 1])) {
-      cands = extractAmountsFromLine(lines[i + 1], true);
-    }
-    if (cands.length > 0) {
-      detectedSubtotal = cands[cands.length - 1];
-      break;
-    }
-  }
+  // Extract 4-way cross-check references (subtotal, invoice 8%/10% targets, consumption tax, item sum)
+  const refs = extractReceiptCrossCheckRefs(lines, subtotalRe, excludeTotalRe, anyTotalRe);
 
   const scoredCandidates: ScoredTotalCandidate[] = [];
 
@@ -639,12 +778,27 @@ function parseSingleReceiptFromLines(
 
       if (candidates.length > 0) {
         const rawVal = candidates[candidates.length - 1];
-        const fixedVal = maybeFixLeadingYenMisread(rawVal, detectedSubtotal);
+        const fixedVal = fixExtraDigitGlitch(rawVal, refs);
         let score = baseScore;
         if (usedStrict) score += 25;
         if (/[¥円]/.test(lines[matchedLineIdx])) score += 15;
-        if (detectedSubtotal > 0 && fixedVal >= detectedSubtotal && fixedVal <= detectedSubtotal * 1.15) {
-          score += 35; // Matches subtotal + 8~10% tax!
+        // Big bonus when consistent with invoice target sum / subtotal / tax / item lines
+        if (refs.invoiceTargetSum > 0 && Math.abs(fixedVal - refs.invoiceTargetSum) <= Math.max(2, refs.invoiceTargetSum * 0.02)) {
+          score += 60;
+        }
+        if (refs.subtotal > 0 && fixedVal >= refs.subtotal * 0.95 && fixedVal <= refs.subtotal * 1.15) {
+          score += 35;
+        }
+        if (refs.taxSum >= 5) {
+          if (fixedVal >= refs.taxSum * 9.5 && fixedVal <= refs.taxSum * 15.0) {
+            score += 45;
+          } else if (fixedVal > refs.taxSum * 25) {
+            // Way too huge compared to consumption tax (almost certainly extra-digit glitch or ID!)
+            score -= 65;
+          }
+        }
+        if (refs.itemLinesSum > 0 && fixedVal > refs.itemLinesSum * 3.5 && refs.subtotal === 0 && refs.invoiceTargetSum === 0) {
+          score -= 40;
         }
         // Slight preference for later totals (summary totals appear near bottom / final page)
         score += Math.min(10, Math.floor((matchedLineIdx / Math.max(1, lines.length)) * 10));
@@ -663,6 +817,16 @@ function parseSingleReceiptFromLines(
   // Payment-method lines (PayPay / Credit / etc.) MUST have explicit ¥/円/comma so transaction IDs are never picked
   collectCandidates(paymentMethodRe, 55, true, '決済金額');
 
+  // Also add invoice 10%+8% target sum as a high-confidence candidate (fallback if "合計" line had OCR garbage!)
+  if (refs.invoiceTargetSum > 0) {
+    scoredCandidates.push({
+      amount: refs.invoiceTargetSum,
+      score: 115,
+      label: '税率対象計',
+      pageNumber,
+    });
+  }
+
   let totalAmount = 0;
   let matchedPage: number | undefined = pageNumber;
   let matchedLabel = '';
@@ -672,9 +836,12 @@ function parseSingleReceiptFromLines(
     totalAmount = scoredCandidates[0].amount;
     matchedPage = scoredCandidates[0].pageNumber;
     matchedLabel = scoredCandidates[0].label;
-  } else if (detectedSubtotal > 0) {
-    totalAmount = detectedSubtotal;
+  } else if (refs.subtotal > 0) {
+    totalAmount = refs.subtotal;
     matchedLabel = '小計';
+  } else if (refs.itemLinesSum > 0) {
+    totalAmount = refs.itemLinesSum;
+    matchedLabel = '明細計';
   }
 
   // Final fallback: largest explicit ¥ / 円 amount anywhere on non-excluded lines (strict currency only!)
