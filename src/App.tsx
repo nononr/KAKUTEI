@@ -56,6 +56,7 @@ import { getAccountBadgeTheme, getEntryVisualKind } from './utils/accountStyle';
 import { initAudioUnlock, loadUserSettings, playFeedback, saveUserSettings } from './utils/soundEngine';
 import { apiUrl, aiRequestHeaders, fetchAiQuota, isAiBackendAvailable, AiQuotaStatus } from './utils/api';
 import { loadStoredDocuments, saveStoredDocuments, prepareDocumentPayload } from './utils/documentStorage';
+import { buildFullZipBackup, downloadOrShareBlob, isZipFile, parseFullZipBackup } from './utils/zipBackup';
 import { captureNativeReceiptPhoto, isNativeCameraSupported } from './utils/cameraCapture';
 import {
   runNativeReceiptOcr,
@@ -1527,14 +1528,102 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
     }
   };
 
+  const triggerZipBackup = async () => {
+    try {
+      showToast(
+        lang === 'en'
+          ? 'Creating full ZIP backup (entries + receipts)...'
+          : '完全ZIPバックアップを作成中（仕訳＋領収書・PDF）...',
+        'info'
+      );
+      const { blob, fileName, entriesCount, documentsCount } = await buildFullZipBackup({
+        entries,
+        documents: storedDocs,
+        settings: userSettings,
+      });
+      await downloadOrShareBlob(blob, fileName, 'KAKUTEI Full Backup (ZIP)');
+      const today = new Date();
+      const dateLabel = `${today.getFullYear()}/${String(today.getMonth() + 1).padStart(2, '0')}/${String(today.getDate()).padStart(2, '0')}`;
+      setLastBackupDate(dateLabel);
+      try {
+        localStorage.setItem('kakutei_last_backup_date_v1', dateLabel);
+      } catch {
+        // ignore storage quota errors
+      }
+      playFeedback('success');
+      showToast(
+        lang === 'en'
+          ? `Full ZIP backup saved (${entriesCount} entries, ${documentsCount} docs).`
+          : `完全バックアップZIPを保存しました（仕訳 ${entriesCount}件・書類 ${documentsCount}件）`,
+        'success'
+      );
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        return;
+      }
+      console.error('ZIP backup failed:', err);
+      showToast(
+        lang === 'en' ? 'Failed to create ZIP backup.' : '完全ZIPバックアップの作成に失敗しました。',
+        'error'
+      );
+    }
+  };
+
   const handleStartBlankFromSample = () => {
     handleClearAllEntries();
     setStoredDocs((prev) => prev.filter((d) => d.id !== 'doc-sample-1'));
   };
 
-  const handleJsonImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleJsonImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    // 1. 完全ZIPバックアップ (.zip) の復元
+    if (await isZipFile(file)) {
+      try {
+        const parsedZip = await parseFullZipBackup(file);
+        const activeEntryCount = parsedZip.entries.filter((it) => !it.deletedAt).length;
+        const activeDocCount = parsedZip.documents.filter((d) => !d.deletedAt).length;
+        const confirmMsg =
+          lang === 'en'
+            ? `Restore full ZIP backup?\n\n• Journal entries: ${activeEntryCount}\n• Stored receipts / PDFs: ${activeDocCount}\n\nCurrent entries and documents will be replaced.`
+            : `完全ZIPバックアップを復元しますか？\n\n・仕訳データ：${activeEntryCount}件\n・領収書・PDF書類：${activeDocCount}件\n\n※現在の仕訳と書類保管庫は復元データで置き換わります。`;
+        if (window.confirm(confirmMsg)) {
+          setEntries(parsedZip.entries);
+          setStoredDocs(parsedZip.documents);
+          await saveStoredDocuments(parsedZip.documents);
+          if (parsedZip.settings) {
+            setUserSettings((prev) => ({
+              ...prev,
+              ...parsedZip.settings,
+              apportionmentRules: {
+                ...prev.apportionmentRules,
+                ...(parsedZip.settings?.apportionmentRules || {}),
+              },
+            }));
+          }
+          playFeedback('restore');
+          showToast(
+            lang === 'en'
+              ? `Restored ${activeEntryCount} entries and ${activeDocCount} documents from ZIP!`
+              : `ZIPから仕訳 ${activeEntryCount}件・書類 ${activeDocCount}件を完全復元しました！`,
+            'success'
+          );
+          setActiveTab('journal');
+        }
+      } catch (err) {
+        console.error('ZIP restore failed:', err);
+        showToast(
+          lang === 'en'
+            ? 'Invalid or corrupted KAKUTEI ZIP backup.'
+            : 'KAKUTEIの完全ZIPバックアップとして読み込めませんでした。',
+          'error'
+        );
+      }
+      return;
+    }
+
+    // 2. 従来の JSON バックアップ (.json) の復元
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
@@ -2231,7 +2320,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           ref={fileInputRef}
           onChange={handleJsonImport}
           onClick={(e) => { (e.target as HTMLInputElement).value = ''; }}
-          accept=".json"
+          accept=".zip,.json,application/zip,application/json"
           className="hidden"
         />
         <input
@@ -4310,6 +4399,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           onPrintPdf={handlePrintPdf}
           onCsvExport={triggerAllCsvDownload}
           onJsonBackup={triggerJsonBackup}
+          onZipBackup={triggerZipBackup}
           onTriggerDocUpload={() => documentFileInputRef.current?.click()}
           onTriggerJsonImport={() => fileInputRef.current?.click()}
           onOpenAoShiro={() => {
@@ -4324,6 +4414,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           resetBackup={resetBackup}
           onRestoreResetBackup={handleRestoreFromResetBackup}
           entriesCount={activeEntries.length}
+          documentsCount={activeDocs.length}
           selectedFiscalYear={selectedFiscalYear}
           availableFiscalYears={availableFiscalYears}
           carriedOverYears={carriedOverYears}

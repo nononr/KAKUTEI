@@ -64,7 +64,7 @@ gcloud run services update kakutei-api \
 リポジトリに `.github/workflows/build-android-aab.yml` を追加済みです。API キーは一切 `.aab` に含まれず、自動セキュリティチェックも毎回走ります。
 
 #### ① まずはお試しビルド（署名なし・実機テスト用 `.apk` 確認）
-1. GitHub リポジトリ（`nononr/Soloa`）の上部タブ **Actions** を開く
+1. GitHub リポジトリ（`nononr/KAKUTEI`）の上部タブ **Actions** を開く
 2. 左メニューの **Build Android AAB (Google Play)** をクリック
 3. 右側の **Run workflow** ボタンを押し、必要なら `api_base_url`（Cloud Run の URL）を入力して **Run workflow** を実行
 4. 約 2〜3 分で完了 → 下部の **Artifacts**（`KAKUTEI-Android-Build-...`）から `.aab` と `.apk` をダウンロードできます！

@@ -26,6 +26,7 @@ import {
   ShieldCheck,
   Percent,
   CreditCard,
+  Archive,
 } from 'lucide-react';
 import { AppTheme, ApportionmentRules, ResetBackupSnapshot, UserSettings } from '../types';
 import { playFeedback } from '../utils/soundEngine';
@@ -43,6 +44,7 @@ interface SettingsSheetProps {
   onPrintPdf: () => void;
   onCsvExport: () => void;
   onJsonBackup: () => void;
+  onZipBackup: () => void;
   onTriggerDocUpload: () => void;
   onTriggerJsonImport: () => void;
   onOpenAoShiro: () => void;
@@ -54,6 +56,7 @@ interface SettingsSheetProps {
   resetBackup: ResetBackupSnapshot | null;
   onRestoreResetBackup: () => void;
   entriesCount: number;
+  documentsCount: number;
   selectedFiscalYear: string;
   availableFiscalYears: string[];
   carriedOverYears: string[];
@@ -82,6 +85,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   onPrintPdf,
   onCsvExport,
   onJsonBackup,
+  onZipBackup,
   onTriggerDocUpload,
   onTriggerJsonImport,
   onOpenAoShiro,
@@ -93,6 +97,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   resetBackup,
   onRestoreResetBackup,
   entriesCount,
+  documentsCount,
   selectedFiscalYear,
   availableFiscalYears,
   carriedOverYears,
@@ -823,6 +828,44 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                   </button>
                 </div>
 
+                {/* 完全ZIPバックアップ（仕訳＋領収書・PDFまるごと1ファイル） */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    playFeedback('tap');
+                    onClose();
+                    onZipBackup();
+                  }}
+                  className="w-full min-h-[60px] px-3.5 py-2.5 rounded-xl border border-[var(--app-accent)] bg-[var(--app-accent)] text-[var(--app-accent-text)] text-left flex items-center justify-between gap-3 tap-scale cursor-pointer shadow-xs"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Archive className="w-4 h-4 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold truncate">
+                        {lang === 'en'
+                          ? 'Full Backup (ZIP)'
+                          : lang === 'ko'
+                            ? '전체 백업 (ZIP)'
+                            : lang === 'zh'
+                              ? '完整备份 (ZIP)'
+                              : '完全バックアップ (ZIP)'}
+                      </div>
+                      <div className="text-[11px] opacity-85 truncate">
+                        {lang === 'en'
+                          ? `Entries (${entriesCount}) + Receipts/PDFs (${documentsCount}) in 1 file`
+                          : lang === 'ko'
+                            ? `분개 ${entriesCount}건 + 영수증·PDF ${documentsCount}건 일괄 저장`
+                            : lang === 'zh'
+                              ? `分录 ${entriesCount} 笔 + 票据/PDF ${documentsCount} 份打包保存`
+                              : `仕訳 ${entriesCount}件 ＋ 領収書・PDF ${documentsCount}件をまるごと保存`}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-md bg-white/15 text-[10px] font-bold whitespace-nowrap shrink-0">
+                    {lang === 'en' ? 'Recommended' : lang === 'ko' ? '추천' : lang === 'zh' ? '推荐' : 'おすすめ'}
+                  </span>
+                </button>
+
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -1021,8 +1064,24 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 >
                   <Upload className="w-4 h-4 text-[var(--app-text-secondary)] shrink-0" />
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold text-[var(--app-text)] truncate">{t.importJsonTitle}</div>
-                    <div className="text-[11px] text-[var(--app-text-muted)] truncate">{t.importJsonSub}</div>
+                    <div className="text-sm font-semibold text-[var(--app-text)] truncate">
+                      {lang === 'en'
+                        ? 'Restore Backup (ZIP / JSON)'
+                        : lang === 'ko'
+                          ? '백업 복원 (ZIP / JSON)'
+                          : lang === 'zh'
+                            ? '恢复备份 (ZIP / JSON)'
+                            : 'バックアップ復元 (ZIP / JSON)'}
+                    </div>
+                    <div className="text-[11px] text-[var(--app-text-muted)] truncate">
+                      {lang === 'en'
+                        ? 'Restore entries & receipts from ZIP or legacy JSON'
+                        : lang === 'ko'
+                          ? '완전 ZIP 또는 JSON에서 분개·영수증을 복원'
+                          : lang === 'zh'
+                            ? '从完整 ZIP 或 JSON 恢复分录与票据'
+                            : '完全ZIP（仕訳＋領収書）またはJSONから復元'}
+                    </div>
                   </div>
                 </button>
               </section>
