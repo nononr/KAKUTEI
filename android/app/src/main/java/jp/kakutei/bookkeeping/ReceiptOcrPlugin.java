@@ -397,9 +397,9 @@ public class ReceiptOcrPlugin extends Plugin {
         Bitmap bmp = null;
         try {
             PdfRenderer.Page page = renderer.openPage(pageIndex);
-            // Crisp resolution for small PDF table digits (2x-2.5x) while staying memory-safe
-            int maxWidth = pagesToScan <= 5 ? 1900 : 1550;
-            int targetW = Math.min(maxWidth, Math.max(1200, Math.round(page.getWidth() * 2.2f)));
+            // Crisp resolution for small PDF table digits (2.4x) while staying memory-safe
+            int maxWidth = pagesToScan <= 5 ? 2100 : 1700;
+            int targetW = Math.min(maxWidth, Math.max(1400, Math.round(page.getWidth() * 2.4f)));
             int targetH = Math.max(1, Math.round((float) page.getHeight() * ((float) targetW / Math.max(1, page.getWidth()))));
             bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(bmp);

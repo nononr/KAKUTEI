@@ -764,7 +764,16 @@ export function exportToExcelWorkbook(
   XLSX.utils.book_append_sheet(wb, wsGL, '5.総勘定元帳(GL)');
 
   const fileName = `青色申告_確定申告全帳簿(総勘定元帳付き)_${fiscalYear}年度.xlsx`;
-  XLSX.writeFile(wb, fileName);
+  const wbOut = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  const blob = new Blob([wbOut], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  void import('./zipBackup').then(({ downloadOrShareBlob }) =>
+    downloadOrShareBlob(blob, fileName, fileName).catch(() => {
+      // Fallback to SheetJS direct download if share is cancelled/unavailable
+      XLSX.writeFile(wb, fileName);
+    })
+  );
 }
 
 /**

@@ -12,11 +12,15 @@ import {
   ChevronLeft,
   ChevronRight,
   FileText,
+  Camera,
+  RotateCcw,
+  Share2,
 } from 'lucide-react';
 import { ACCOUNT_LIST, CardSettlementMode } from '../types';
 import { playFeedback } from '../utils/soundEngine';
 import { useI18n } from '../i18n/translations';
 import { applyApportionmentRateToDraft, stripApportionmentMemo } from '../utils/smartExpenseRules';
+import { shareDataUrlFile } from '../utils/zipBackup';
 import { ZoomableDocViewer } from './ZoomableDocViewer';
 
 export interface ParsedFileEntryDraft {
@@ -43,12 +47,14 @@ interface FileReviewModalProps {
   previewPages?: string[] | null;
   totalPdfPages?: number | null;
   previewFileType?: 'image' | 'pdf' | 'spreadsheet' | null;
+  source?: 'camera' | 'file';
   entries: ParsedFileEntryDraft[] | null;
   cardMode: CardSettlementMode;
   /** @deprecated カード種別は設定画面で選択（確認画面からは削除） */
   onChangeCardMode?: (mode: CardSettlementMode) => void;
   onChangeEntries: React.Dispatch<React.SetStateAction<ParsedFileEntryDraft[] | null>>;
   onClose: () => void;
+  onRetake?: () => void;
   onConfirmBatch: () => void;
   onNotify: (msg: string, type?: 'success' | 'info' | 'error') => void;
 }
@@ -60,10 +66,12 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
   previewPages = null,
   totalPdfPages = null,
   previewFileType = null,
+  source = 'file',
   entries,
   cardMode,
   onChangeEntries,
   onClose,
+  onRetake,
   onConfirmBatch,
   onNotify,
 }) => {
@@ -401,6 +409,30 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
                         >
                           <ZoomIn className="w-3.5 h-3.5" />
                           <span>{lang === 'en' ? 'Zoom' : '拡大'}</span>
+                        </button>
+                      )}
+                      {(previewDataUrl || activePreviewImg) && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            playFeedback('tap');
+                            try {
+                              const dataToShare = previewDataUrl || activePreviewImg!;
+                              const mode = await shareDataUrlFile(dataToShare, fileName || 'receipt.jpg', fileName || 'KAKUTEI');
+                              if (mode === 'downloaded') {
+                                onNotify(lang === 'en' ? 'File saved.' : 'ファイルを保存しました。', 'success');
+                              }
+                            } catch (err) {
+                              if (err instanceof Error && err.name === 'AbortError') return;
+                              onNotify(lang === 'en' ? 'Share failed.' : '共有に失敗しました。', 'error');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text-secondary)] hover:text-[var(--app-text)] text-[11px] font-semibold tap-scale cursor-pointer"
+                          aria-label={lang === 'en' ? 'Share' : '共有'}
+                          title={lang === 'en' ? 'Share' : '共有'}
+                        >
+                          <Share2 className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">{lang === 'en' ? 'Share' : '共有'}</span>
                         </button>
                       )}
                       <button
@@ -793,20 +825,55 @@ export const FileReviewModal: React.FC<FileReviewModalProps> = ({
               </div>
             </div>
 
-            {/* Footer */}
-            <div className="px-3.5 sm:px-5 pt-3 pb-safe border-t border-[var(--app-border)] bg-[var(--app-surface-subtle)] flex flex-row items-center justify-end gap-2.5 shrink-0">
+            {/* Footer: × / 撮り直し / 登録 */}
+            <div className="px-3.5 sm:px-5 pt-3 pb-safe border-t border-[var(--app-border)] bg-[var(--app-surface-subtle)] flex flex-row items-center justify-end gap-2 shrink-0">
               <button
                 type="button"
                 onClick={onClose}
-                className="flex-1 sm:flex-none min-h-[48px] px-5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-[var(--app-text-secondary)] font-semibold text-sm whitespace-nowrap tap-scale cursor-pointer"
+                aria-label={t.cancelBtn}
+                title={t.cancelBtn}
+                className="min-w-[48px] min-h-[48px] px-3 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-[var(--app-text-secondary)] hover:text-[var(--app-text)] inline-flex items-center justify-center tap-scale cursor-pointer shrink-0"
               >
-                {t.cancelBtn}
+                <X className="w-5 h-5" />
               </button>
+              {onRetake && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playFeedback('tap');
+                    onRetake();
+                  }}
+                  className="flex-1 sm:flex-none min-h-[48px] px-3.5 sm:px-5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-[var(--app-text)] font-bold text-sm inline-flex items-center justify-center gap-1.5 whitespace-nowrap tap-scale cursor-pointer"
+                >
+                  {source === 'camera' ? (
+                    <Camera className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <RotateCcw className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>
+                    {source === 'camera'
+                      ? lang === 'en'
+                        ? 'Retake'
+                        : lang === 'ko'
+                          ? '재촬영'
+                          : lang === 'zh'
+                            ? '重拍'
+                            : '撮り直し'
+                      : lang === 'en'
+                        ? 'Reselect'
+                        : lang === 'ko'
+                          ? '다시 선택'
+                          : lang === 'zh'
+                            ? '重选'
+                            : '選び直し'}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 disabled={selectedCount === 0}
                 onClick={onConfirmBatch}
-                className="flex-[2] sm:flex-none min-h-[48px] px-6 rounded-xl bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-text)] font-bold text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-45 tap-scale cursor-pointer"
+                className="flex-[1.6] sm:flex-none min-h-[48px] px-4 sm:px-6 rounded-xl bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-text)] font-bold text-sm inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-45 tap-scale cursor-pointer"
               >
                 <Check className="w-4 h-4 shrink-0" />
                 <span>{t.batchConfirmBtn(selectedCount)}</span>

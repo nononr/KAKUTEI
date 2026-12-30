@@ -264,3 +264,16 @@ export async function downloadOrShareBlob(blob: Blob, fileName: string, title: s
   setTimeout(() => URL.revokeObjectURL(url), 5000);
   return 'downloaded';
 }
+
+/**
+ * Data URL（レシート画像・PDF等）を Blob に変換して共有シートまたはダウンロードで出力する。
+ */
+export async function shareDataUrlFile(
+  dataUrl: string,
+  fileName: string,
+  title?: string
+): Promise<'shared' | 'downloaded'> {
+  const res = await fetch(dataUrl);
+  const blob = await res.blob();
+  return downloadOrShareBlob(blob, fileName || 'document', title || fileName || 'KAKUTEI');
+}

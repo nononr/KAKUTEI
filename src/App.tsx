@@ -36,6 +36,7 @@ import {
   Camera,
   FoldVertical,
   UnfoldVertical,
+  Share2,
   FileSpreadsheet as ExcelIcon,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
@@ -56,7 +57,7 @@ import { getAccountBadgeTheme, getEntryVisualKind } from './utils/accountStyle';
 import { initAudioUnlock, loadUserSettings, playFeedback, saveUserSettings } from './utils/soundEngine';
 import { apiUrl, aiRequestHeaders, fetchAiQuota, isAiBackendAvailable, AiQuotaStatus } from './utils/api';
 import { loadStoredDocuments, saveStoredDocuments, prepareDocumentPayload } from './utils/documentStorage';
-import { buildFullZipBackup, downloadOrShareBlob, isZipFile, parseFullZipBackup } from './utils/zipBackup';
+import { buildFullZipBackup, downloadOrShareBlob, isZipFile, parseFullZipBackup, shareDataUrlFile } from './utils/zipBackup';
 import { captureNativeReceiptPhoto, isNativeCameraSupported } from './utils/cameraCapture';
 import {
   runNativeReceiptOcr,
@@ -198,6 +199,7 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
     fileType: 'image' | 'pdf' | 'spreadsheet';
   } | null>(null);
   const [pendingReviewDoc, setPendingReviewDoc] = useState<StoredDocument | null>(null);
+  const [reviewSource, setReviewSource] = useState<'camera' | 'file'>('file');
   const [showFileModal, setShowFileModal] = useState(false);
 
   // Filtering states in Journal list (advanced filters collapsed by default for clean UI)
@@ -1276,12 +1278,17 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
 
   const handleDocumentUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) await processUploadedFile(file);
+    const isFromCameraInput = e.target === cameraFileInputRef.current;
+    if (file) {
+      setReviewSource(isFromCameraInput ? 'camera' : 'file');
+      await processUploadedFile(file);
+    }
     if (e.target) e.target.value = '';
   };
 
   const handleTriggerCameraCapture = async () => {
     playFeedback('tap');
+    setReviewSource('camera');
     if (isNativeCameraSupported()) {
       const result = await captureNativeReceiptPhoto();
       if (result.cancelled) return;
@@ -1393,26 +1400,20 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
   };
 
   // --- EXPORT & BACKUP ---
-  const triggerAllCsvDownload = () => {
+  const triggerAllCsvDownload = async () => {
     try {
       const csvStr = exportAllToCSV(periodFilteredEntries, bsSourceEntries);
       const blob = new Blob([csvStr], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
       const periodLabel =
         selectedFiscalYear === 'all'
           ? t.allPeriods
           : selectedMonth === 'all'
             ? t.fiscalYearSuffix(selectedFiscalYear)
             : `${selectedFiscalYear}-${selectedMonth}`;
-      link.setAttribute('download', `KAKUTEI_ledger_${periodLabel}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      await downloadOrShareBlob(blob, `KAKUTEI_ledger_${periodLabel}.csv`, `KAKUTEI CSV (${periodLabel})`);
       showToast(t.toastCsvExported(periodLabel));
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
       showToast(lang === 'ja' ? 'CSV出力に失敗しました。' : 'CSV export failed.', 'error');
     }
   };
@@ -1502,18 +1503,15 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
     }, 400);
   };
 
-  const triggerJsonBackup = () => {
+  const triggerJsonBackup = async () => {
     try {
       const backupData = JSON.stringify(activeEntries, null, 2);
       const blob = new Blob([backupData], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `kakutei_backup_${new Date().toISOString().split('T')[0]}.json`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      await downloadOrShareBlob(
+        blob,
+        `kakutei_backup_${new Date().toISOString().split('T')[0]}.json`,
+        'KAKUTEI Backup (JSON)'
+      );
       const today = new Date();
       const dateLabel = `${today.getFullYear()}/${String(today.getMonth() + 1).padStart(2, '0')}/${String(today.getDate()).padStart(2, '0')}`;
       setLastBackupDate(dateLabel);
@@ -1523,7 +1521,8 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
         // ignore storage quota errors
       }
       showToast(t.toastJsonDownloaded);
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
       showToast(lang === 'ja' ? 'バックアップの作成に失敗しました。' : 'Backup failed.', 'error');
     }
   };
@@ -4118,6 +4117,29 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
                           )}
 
                           <div className="flex items-center gap-1">
+                            {(doc.fileData || (doc.previewPages && doc.previewPages.length > 0)) && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  playFeedback('tap');
+                                  try {
+                                    const dataToShare = doc.fileData || doc.previewPages![0];
+                                    const mode = await shareDataUrlFile(dataToShare, doc.fileName, doc.fileName);
+                                    if (mode === 'downloaded') {
+                                      showToast(lang === 'en' ? 'File saved.' : 'ファイルを保存しました。', 'success');
+                                    }
+                                  } catch (err) {
+                                    if (err instanceof Error && err.name === 'AbortError') return;
+                                    showToast(lang === 'en' ? 'Share failed.' : '共有に失敗しました。', 'error');
+                                  }
+                                }}
+                                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl text-[var(--app-text-secondary)] hover:bg-[var(--app-surface-muted)] tap-scale cursor-pointer"
+                                aria-label={lang === 'en' ? 'Share' : '共有'}
+                                title={lang === 'en' ? 'Share' : '共有'}
+                              >
+                                <Share2 className="w-4 h-4" />
+                              </button>
+                            )}
                             {doc.fileData && (
                               <a
                                 href={doc.fileData}
@@ -4314,37 +4336,30 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
           previewPages={parsedFilePreview?.previewPages}
           totalPdfPages={parsedFilePreview?.totalPages}
           previewFileType={parsedFilePreview?.fileType}
+          source={reviewSource}
           entries={parsedFileEntries}
           cardMode={reviewCardMode}
-          onChangeCardMode={(nextMode) => {
-            setReviewCardMode(nextMode);
-            setParsedFileEntries((prev) =>
-              prev
-                ? switchDraftsCardMode(
-                    prev,
-                    nextMode,
-                    userSettings.autoExcludePrivateExpenses,
-                    userSettings.language
-                  )
-                : null
-            );
-            showToast(
-              nextMode === 'personal_mixed'
-                ? lang === 'en'
-                  ? 'Switched to Personal/Mixed Card mode (private items unchecked, Owner Contribution).'
-                  : '個人兼用カードモードに切替（私用候補はチェックOFF・貸方は事業主借）'
-                : lang === 'en'
-                  ? 'Switched to Business Card mode (private items → Owner Drawings, Accounts Payable).'
-                  : '事業専用カードモードに切替（私用・按分残りは事業主貸・貸方は未払金）',
-              'info'
-            );
-          }}
           onChangeEntries={setParsedFileEntries}
           onClose={() => {
             setShowFileModal(false);
             setParsedFilePreview(null);
             setPendingReviewDoc(null);
             setLastCapturedDoc(null);
+          }}
+          onRetake={() => {
+            setShowFileModal(false);
+            setParsedFilePreview(null);
+            setPendingReviewDoc(null);
+            setLastCapturedDoc(null);
+            if (reviewSource === 'camera') {
+              setTimeout(() => {
+                void handleTriggerCameraCapture();
+              }, 80);
+            } else {
+              setTimeout(() => {
+                documentFileInputRef.current?.click();
+              }, 80);
+            }
           }}
           onConfirmBatch={handleBatchRegisterEntries}
           onNotify={showToast}

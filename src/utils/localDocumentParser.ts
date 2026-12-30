@@ -338,6 +338,10 @@ const normalizeCurrencyQuirks = (s: string): string =>
   s
     // Japanese POS printers often emit backslash \ instead of ¥
     .replace(/\\\s*(\d)/g, '¥$1')
+    // OCR sometimes misreads ¥ as Y / 羊 before comma-formatted amounts (e.g. "Y1,280")
+    .replace(/(?:^|[\s(（])(?:Y|羊)\s*(\d{1,3}(?:,\d{3})+)/g, ' ¥$1')
+    // OCR sometimes inserts spaces around thousands commas (e.g. "1, 280" or "1 ,280")
+    .replace(/(\d{1,3})\s*,\s*(\d{3})(?!\d)/g, '$1,$2')
     // OCR sometimes misreads thousands comma as a dot (e.g. ¥1.280 -> ¥1,280)
     .replace(/([¥\s])(\d{1,3})\.(\d{3})(?!\d)/g, '$1$2,$3')
     // Trailing dash after amount (e.g. ¥1,280- or 1,280-)
@@ -345,24 +349,43 @@ const normalizeCurrencyQuirks = (s: string): string =>
 
 const cleanForAmount = (s: string) =>
   normalizeCurrencyQuirks(s)
-    .replace(/T\d{12,13}/gi, ' ')
-    .replace(/(?:TEL|FAX|電話|〒)[\s:：]*[\d-]{6,15}/gi, ' ')
+    // Invoice registration number (T + 13 digits)
+    .replace(/T\s*\d[\d\s-]{10,16}/gi, ' ')
+    // Phone / Fax / Postal code
+    .replace(/(?:TEL|FAX|電話|〒)[\s:：]*[\d-]{6,16}/gi, ' ')
     .replace(/0\d{1,4}-\d{2,4}-\d{3,4}/g, ' ')
     .replace(/\d{3}-\d{4}/g, ' ')
-    .replace(/[*＊xX]{3,}\d{4}/g, ' ')
-    .replace(/(?:No|NO|伝票|取引|レシート|端末|承認|会員|顧客|口座|番号|レジ|責|責No|JAN|バーコード)[.:：#\s-]*\d[\d-]*/gi, ' ')
-    .replace(/\d+(?:,\d{3})*\s*(?:pt|pts|P|ポイント)/gi, ' ')
-    .replace(/\d+\s*(?:点|個|本|枚|冊|名|人|回|杯|袋|箱|kg|g|ml|mL|L)\b/g, ' ')
+    // Masked card numbers (****1234)
+    .replace(/[*＊xX●○]{3,}\s*\d{3,6}/g, ' ')
+    // Receipt / transaction / terminal / member / register / approval IDs
+    .replace(
+      /(?:No|NO|ID|REF|AUTH|TRACE|RRN|POS|JAN|伝票|取引|レシート|端末|承認|会員|顧客|口座|番号|レジ|責|責No|店番|店舗|担当|係|管理|注文|整理|照会|整理番号|受付|伝票番号)[.:：#\s-]*[A-Za-z0-9-]{2,20}/gi,
+      ' '
+    )
+    // Points & miles
+    .replace(/\d+(?:,\d{3})*\s*(?:pt|pts|P|ポイント|マイル)/gi, ' ')
+    // Quantities & weights & unit prices (@180, ×2, 3点)
+    .replace(/[@＠]\s*\d+(?:,\d{3})*/g, ' ')
+    .replace(/[×xX]\s*\d+/g, ' ')
+    .replace(/\d+\s*(?:点|個|本|枚|冊|名|人|回|杯|袋|箱|kg|g|ml|mL|L|件|ページ|頁)\b/g, ' ')
+    // Dates & times
     .replace(/20\d{2}\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}日?/g, ' ')
     .replace(/(?:令和|R)\s*\d{1,2}\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}日?/gi, ' ')
     .replace(/(?<!\d)\d{1,2}\s*[/月]\s*\d{1,2}日?(?!\d)/g, ' ')
     .replace(/\d{1,2}:\d{2}(?::\d{2})?/g, ' ')
-    .replace(/\d+(?:\.\d+)?\s*%/g, ' ');
+    // Percentages & tax rates (10%, 8%)
+    .replace(/\d+(?:\.\d+)?\s*%/g, ' ')
+    // Long contiguous digit strings (8+ digits = barcode / compact date YYYYMMDD / transaction ID, never a plain price)
+    .replace(/(?<!\d)\d{8,}(?!\d)/g, ' ')
+    // Zero-padded numbers (e.g. 001234, 0521 = register/store/slip codes, never a real yen amount; never touch ",000" in "165,000")
+    .replace(/(?<![\d,.])0\d+(?!\d)/g, ' ');
 
 const extractAmountsFromLine = (line: string, strictCurrencyOnly = false): number[] => {
   const cleaned = cleanForAmount(line);
   // Explicit currency markers (¥1,280 / ¥500 / 1,280円 / 500円 / 1,280 comma-formatted)
-  const matches = cleaned.match(/(?:[¥*※]\s*)?\d{1,3}(?:,\d{3})+(?:\s*円)?|(?:¥\s*)\d+(?:\s*円)?|\d+\s*円/g);
+  const matches = cleaned.match(
+    /(?:[¥*※]\s*)?[1-9]\d{0,2}(?:,\d{3})+(?:\s*円)?|(?:¥\s*)[1-9]\d{1,6}(?:\s*円)?|[1-9]\d{1,6}\s*円/g
+  );
   const out: number[] = [];
   if (matches) {
     for (const m of matches) {
@@ -371,11 +394,13 @@ const extractAmountsFromLine = (line: string, strictCurrencyOnly = false): numbe
     }
   }
   if (out.length === 0 && !strictCurrencyOnly) {
-    const bare = cleaned.match(/(?<!\d)\d{2,7}(?!\d)/g);
+    // Bare numbers without ¥/円/comma: cap at 5 digits (<= 99,999) and disallow leading 0
+    // so 6-7 digit receipt/slip/approval codes never get mistaken for yen amounts.
+    const bare = cleaned.match(/(?<!\d)[1-9]\d{1,4}(?!\d)/g);
     if (bare) {
       for (const m of bare) {
         const val = parseInt(m, 10);
-        if (val >= 50 && val <= 100000000 && !(val >= 2020 && val <= 2035)) out.push(val);
+        if (val >= 50 && val <= 99999 && !(val >= 2020 && val <= 2035)) out.push(val);
       }
     }
   }
@@ -387,7 +412,7 @@ const extractAmountsFromLine = (line: string, strictCurrencyOnly = false): numbe
  * (e.g., "2026年5月分 ご利用明細" or "令和8年5月") so MM/DD rows get the exact right year.
  */
 function detectDocumentYearFallback(text: string, todayStr: string): string {
-  const norm = normalizeFullWidth(text || '').slice(0, 1500);
+  const norm = normalizeFullWidth(text || '').slice(0, 2000);
   const fullY = norm.match(/(20\d{2})\s*年/);
   if (fullY) return `${fullY[1]}-01-01`;
   const reiwaY = norm.match(/(?:令和|R)\s*(\d{1,2})\s*年/i);
@@ -408,7 +433,7 @@ function extractStatementRowsFromPage(
   pageNumber?: number
 ): ParsedFileEntryDraft[] {
   const summarySkipRe =
-    /(合計|小計|総計|お支払金額|請求総額|ご請求額|今回ご請求|繰越|残高|利用可能額|引落日|お振替日|発行日|作成日|ご利用期間|明細一覧|ご利用明細|お支払い予定|口座振替|ページ|page\s*\d+)/i;
+    /(合計|小計|総計|お支払金額|請求総額|ご請求額|今回ご請求|繰越|残高|利用可能額|引落日|お振替日|発行日|作成日|ご利用期間|明細一覧|ご利用明細|お支払い予定|口座振替|ページ|page\s*\d+|支払期限|お振込期限|締切日)/i;
   const isCardDoc = /card|credit|rakuten|smbc|vpass|amex|jcb|visa|master|paypay|クレカ|カード|ご利用明細|利用明細/i.test(
     `${fileName} ${lines.slice(0, 15).join(' ')}`
   );
@@ -421,8 +446,12 @@ function extractStatementRowsFromPage(
     if (!rowDate) continue;
 
     // Strip common Japanese card statement boilerplate columns ("本人", "家族", "1回", "一回", "一括", "リボ")
-    const strippedLine = line.replace(/(?:本人|家族|1回払い|一回払い|一括払い|1回|一回|一括|リボ払い|分割払い|現地通貨)/g, ' ');
-    let amounts = extractAmountsFromLine(strippedLine);
+    const strippedLine = line.replace(
+      /(?:本人|家族|1回払い|一回払い|一括払い|1回|一回|一括|リボ払い|分割払い|現地通貨|ボーナス一括)/g,
+      ' '
+    );
+    let amounts = extractAmountsFromLine(strippedLine, true);
+    if (amounts.length === 0) amounts = extractAmountsFromLine(strippedLine, false);
     let descSource = strippedLine;
 
     // Fallback if amount was placed on the immediately following OCR line
@@ -432,8 +461,12 @@ function extractStatementRowsFromPage(
       !parseJapaneseDateString(lines[i + 1], fallbackDate) &&
       !summarySkipRe.test(lines[i + 1])
     ) {
-      const nextStripped = lines[i + 1].replace(/(?:本人|家族|1回払い|一回払い|一括払い|1回|一回|一括|リボ払い|分割払い)/g, ' ');
-      const nextAmounts = extractAmountsFromLine(nextStripped);
+      const nextStripped = lines[i + 1].replace(
+        /(?:本人|家族|1回払い|一回払い|一括払い|1回|一回|一括|リボ払い|分割払い)/g,
+        ' '
+      );
+      let nextAmounts = extractAmountsFromLine(nextStripped, true);
+      if (nextAmounts.length === 0) nextAmounts = extractAmountsFromLine(nextStripped, false);
       if (nextAmounts.length > 0) {
         amounts = nextAmounts;
         descSource = `${strippedLine} ${nextStripped}`;
@@ -442,8 +475,9 @@ function extractStatementRowsFromPage(
     }
     if (amounts.length === 0) continue;
 
-    // On card statements, the transaction amount is typically the rightmost billing amount on the row
-    const amount = amounts[amounts.length - 1];
+    // On card statements, the transaction amount is typically the rightmost non-zero billing amount on the row
+    const nonZero = amounts.filter((v) => v >= 10);
+    const amount = nonZero.length > 0 ? nonZero[nonZero.length - 1] : 0;
     if (amount < 10) continue;
 
     const cleanedDesc = cleanForAmount(descSource)
@@ -474,8 +508,35 @@ function extractStatementRowsFromPage(
   return rows;
 }
 
+interface ScoredTotalCandidate {
+  amount: number;
+  score: number;
+  label: string;
+  pageNumber?: number;
+}
+
 /**
- * Extracts a single receipt / invoice draft from one page's OCR lines with high total-amount accuracy.
+ * Corrects a common Japanese receipt OCR glitch where "¥" before a price is misread as a leading
+ * digit ("1", "4", "7", "9"), e.g. "¥580" -> "7580" or "¥1,280" -> "11,280", when we have a
+ * subtotal or item sum that clearly contradicts the inflated figure.
+ */
+function maybeFixLeadingYenMisread(candidate: number, referenceAmount: number): number {
+  if (candidate <= 0 || referenceAmount <= 0) return candidate;
+  // Valid tax-inclusive total should normally be within ~0.9x..1.25x of subtotal
+  if (candidate <= referenceAmount * 1.35) return candidate;
+  const digits = String(candidate);
+  if (digits.length >= 4 && /^[1479]/.test(digits)) {
+    const trimmed = Number(digits.slice(1));
+    if (trimmed >= referenceAmount * 0.9 && trimmed <= referenceAmount * 1.25) {
+      return trimmed;
+    }
+  }
+  return candidate;
+}
+
+/**
+ * Extracts a single receipt / invoice draft from OCR lines (either a single page or a unified multi-page document)
+ * with context-aware date/vendor/total scoring and anti-extra-digit validation.
  */
 function parseSingleReceiptFromLines(
   normalizedText: string,
@@ -484,68 +545,148 @@ function parseSingleReceiptFromLines(
   fallbackDate: string,
   lang: AppLanguage,
   isPdf: boolean,
-  pageNumber?: number
+  pageNumber?: number,
+  linePageNumbers?: number[]
 ): ParsedFileEntryDraft {
-  // 1. Extract date (scan lines in order)
+  // 1. Extract date (prefer explicitly labeled issue/transaction dates over due/expiry dates)
+  const preferredDateRe = /(発行日|請求日|取引日|利用日|領収日|購入日|売上日|日時|日付|date|issued)/i;
+  const skipDateRe = /(有効期限|支払期限|お振込期限|振込期限|締切|引落日|お振替日|生年月日|期間)/i;
   let extractedDate: string | null = null;
+
   for (const line of lines) {
-    const parsed = parseJapaneseDateString(line, fallbackDate);
-    if (parsed) {
-      extractedDate = parsed;
-      break;
+    if (skipDateRe.test(line)) continue;
+    if (preferredDateRe.test(line)) {
+      const parsed = parseJapaneseDateString(line, fallbackDate);
+      if (parsed) {
+        extractedDate = parsed;
+        break;
+      }
+    }
+  }
+  if (!extractedDate) {
+    for (const line of lines) {
+      if (skipDateRe.test(line)) continue;
+      const parsed = parseJapaneseDateString(line, fallbackDate);
+      if (parsed) {
+        extractedDate = parsed;
+        break;
+      }
     }
   }
   if (!extractedDate) {
     extractedDate = parseJapaneseDateString(normalizedText, fallbackDate) || fallbackDate;
   }
 
-  // 2. Two-tier prioritized TOTAL detection on Japanese receipts / invoices
+  // 2. Context-scored TOTAL detection (avoids blindly picking the largest number!)
   const excludeTotalRe =
-    /(お釣|おつり|釣銭|お預|預り|預かり|ポイント|対象額|対象計|内消費税|消費税等|うち消費税|外税|内税|小計|値引|割引|税率|残高|利用可能|累計|今回獲得)/i;
-  const tier1TotalRe =
-    /(合\s*計|税込合計|お買上合計|お買い上げ合計|ご請求金額|請求金額|領収金額|お支払合計|支払合計|お支払金額|お買い上げ計|クレジット売上|total|grand\s*total|amount\s*due)/i;
-  const tier2TotalRe =
-    /(お買上|お買い上げ|ご請求|お支払|クレジット|電子マネー|現計|現金支払|paypay|id支払|quicpay|suica|pasmo)/i;
+    /(お釣|おつり|釣銭|お預|預り|預かり|ポイント|対象額|対象計|対象金額|内消費税|消費税等|うち消費税|消費税額|外税|内税|値引|割引|税率|残高|利用可能|累計|今回獲得|ご利用枠|限度額|繰越|前回|キャッシング|リボ残高)/i;
+  const subtotalRe = /(小\s*計|税抜合計|本体合計|商品合計|subtotal)/i;
+  const highPriorityTotalRe =
+    /(ご請求金額|御請求金額|請求金額|請求総額|今回ご請求|お支払金額|お支払合計|支払合計|領収金額|税込合計|お買上合計|お買い上げ合計|差引請求額|お振込金額|納付額|grand\s*total|amount\s*due|total\s*amount)/i;
+  const midPriorityTotalRe = /(合\s*計|お買い上げ計|計\s*[¥\\0-9]|total)/i;
+  const paymentMethodRe =
+    /(お買上|お買い上げ|クレジット売上|クレジット決済|現計|現金支払|電子マネー|paypay|quicpay|suica|pasmo)/i;
 
-  const findTotalByPattern = (pattern: RegExp): number => {
-    let matchedAmount = 0;
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      if (!pattern.test(line) || excludeTotalRe.test(line)) continue;
-      // Prefer explicit currency-formatted amounts on the same line (rightmost = final total on "合計 3点 ¥1,280")
-      let candidates = extractAmountsFromLine(line, true);
-      if (candidates.length === 0) {
-        candidates = extractAmountsFromLine(line, false);
-      }
-      // Fallback: check next line only when current line had label only ("合計" -> next line "¥1,280")
-      if (candidates.length === 0 && i + 1 < lines.length && !excludeTotalRe.test(lines[i + 1])) {
-        candidates = extractAmountsFromLine(lines[i + 1], true);
-        if (candidates.length === 0) {
-          candidates = extractAmountsFromLine(lines[i + 1], false);
-        }
-      }
-      if (candidates.length > 0) {
-        // Rightmost amount on a visual row is the actual total (left numbers can be item counts)
-        const val = candidates[candidates.length - 1];
-        if (val > matchedAmount) matchedAmount = val;
-      }
+  // First detect subtotal (if present) for sanity-checking against leading-digit OCR glitches
+  let detectedSubtotal = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!subtotalRe.test(line) || excludeTotalRe.test(line)) continue;
+    let cands = extractAmountsFromLine(line, true);
+    if (cands.length === 0) cands = extractAmountsFromLine(line, false);
+    if (cands.length === 0 && i + 1 < lines.length && !excludeTotalRe.test(lines[i + 1])) {
+      cands = extractAmountsFromLine(lines[i + 1], true);
     }
-    return matchedAmount;
-  };
-
-  let totalAmount = findTotalByPattern(tier1TotalRe);
-  if (totalAmount === 0) {
-    totalAmount = findTotalByPattern(tier2TotalRe);
+    if (cands.length > 0) {
+      detectedSubtotal = cands[cands.length - 1];
+      break;
+    }
   }
 
-  // Tier 3 fallback: largest explicit ¥ / 円 amount anywhere on non-excluded lines
+  const scoredCandidates: ScoredTotalCandidate[] = [];
+
+  const collectCandidates = (
+    pattern: RegExp,
+    baseScore: number,
+    requireStrictCurrency: boolean,
+    labelName: string
+  ) => {
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (!pattern.test(line) || excludeTotalRe.test(line) || subtotalRe.test(line)) continue;
+
+      let strict = extractAmountsFromLine(line, true);
+      let usedStrict = strict.length > 0;
+      let candidates = strict;
+
+      if (candidates.length === 0 && !requireStrictCurrency) {
+        candidates = extractAmountsFromLine(line, false);
+      }
+
+      // Check immediate next line only if current line had the label alone (e.g. "ご請求金額" -> next line "¥38,500")
+      let matchedLineIdx = i;
+      if (candidates.length === 0 && i + 1 < lines.length && !excludeTotalRe.test(lines[i + 1])) {
+        strict = extractAmountsFromLine(lines[i + 1], true);
+        if (strict.length > 0) {
+          candidates = strict;
+          usedStrict = true;
+          matchedLineIdx = i + 1;
+        } else if (!requireStrictCurrency) {
+          candidates = extractAmountsFromLine(lines[i + 1], false);
+          matchedLineIdx = i + 1;
+        }
+      }
+
+      if (candidates.length > 0) {
+        const rawVal = candidates[candidates.length - 1];
+        const fixedVal = maybeFixLeadingYenMisread(rawVal, detectedSubtotal);
+        let score = baseScore;
+        if (usedStrict) score += 25;
+        if (/[¥円]/.test(lines[matchedLineIdx])) score += 15;
+        if (detectedSubtotal > 0 && fixedVal >= detectedSubtotal && fixedVal <= detectedSubtotal * 1.15) {
+          score += 35; // Matches subtotal + 8~10% tax!
+        }
+        // Slight preference for later totals (summary totals appear near bottom / final page)
+        score += Math.min(10, Math.floor((matchedLineIdx / Math.max(1, lines.length)) * 10));
+        scoredCandidates.push({
+          amount: fixedVal,
+          score,
+          label: labelName,
+          pageNumber: linePageNumbers?.[matchedLineIdx] ?? pageNumber,
+        });
+      }
+    }
+  };
+
+  collectCandidates(highPriorityTotalRe, 100, false, '請求・合計金額');
+  collectCandidates(midPriorityTotalRe, 80, false, '合計');
+  // Payment-method lines (PayPay / Credit / etc.) MUST have explicit ¥/円/comma so transaction IDs are never picked
+  collectCandidates(paymentMethodRe, 55, true, '決済金額');
+
+  let totalAmount = 0;
+  let matchedPage: number | undefined = pageNumber;
+  let matchedLabel = '';
+
+  if (scoredCandidates.length > 0) {
+    scoredCandidates.sort((a, b) => b.score - a.score);
+    totalAmount = scoredCandidates[0].amount;
+    matchedPage = scoredCandidates[0].pageNumber;
+    matchedLabel = scoredCandidates[0].label;
+  } else if (detectedSubtotal > 0) {
+    totalAmount = detectedSubtotal;
+    matchedLabel = '小計';
+  }
+
+  // Final fallback: largest explicit ¥ / 円 amount anywhere on non-excluded lines (strict currency only!)
   if (totalAmount === 0) {
-    for (const line of lines) {
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
       if (excludeTotalRe.test(line)) continue;
       const explicit = extractAmountsFromLine(line, true);
       for (const val of explicit) {
         if (val >= 50 && val <= 100000000 && val > totalAmount) {
           totalAmount = val;
+          matchedPage = linePageNumbers?.[i] ?? pageNumber;
         }
       }
     }
@@ -553,9 +694,9 @@ function parseSingleReceiptFromLines(
 
   // 3. Extract vendor / store name from top lines
   const skipStoreRe =
-    /^(領収書|領収証|レシート|お買い上げ票|請求書|御請求書|納品書|明細|登録番号|T\d+|20\d{2}|令和|TEL|FAX|電話|〒|No\.|レジ|担当|日時|ご利用|毎度ありがとう)/i;
+    /^(領収書|領収証|レシート|お買い上げ票|請求書|御請求書|納品書|明細書?|登録番号|T\d+|20\d{2}|令和|TEL|FAX|電話|〒|No\.|レジ|担当|日時|ご利用|毎度ありがとう|様$|御中$)/i;
   let vendorName = '';
-  for (const line of lines.slice(0, 10)) {
+  for (const line of lines.slice(0, 15)) {
     const cleaned = line.replace(/[*＊=＝\-─━]+/g, '').trim();
     if (cleaned.length < 2 || cleaned.length > 36) continue;
     if (skipStoreRe.test(cleaned)) continue;
@@ -568,8 +709,12 @@ function parseSingleReceiptFromLines(
   const has10Tax = /10\s*%|標準税率/.test(normalizedText);
   const has8Tax = /8\s*%|軽減税率|※/.test(normalizedText);
 
-  // 5. Account classification using full OCR text
-  const combinedForClassify = `${vendorName} ${normalizedText.slice(0, 600)} ${totalAmount > 0 ? `${totalAmount}円` : ''}`;
+  // 5. Account classification using full OCR text (include start + end so multi-page PDF summaries are considered)
+  const sampleText =
+    normalizedText.length > 1000
+      ? `${normalizedText.slice(0, 500)} ${normalizedText.slice(-500)}`
+      : normalizedText;
+  const combinedForClassify = `${vendorName} ${sampleText} ${totalAmount > 0 ? `${totalAmount}円` : ''}`;
   const classified = parseLocalJournalText(combinedForClassify, extractedDate, lang);
 
   const pageSuffix = pageNumber ? ` P.${pageNumber}` : '';
@@ -577,7 +722,11 @@ function parseSingleReceiptFromLines(
   const taxSuffix = has10Tax && !has8Tax ? '（10%対象）' : has8Tax && !has10Tax ? '（軽減8%対象）' : '';
   const description = `${baseTitle}${taxSuffix}`.slice(0, 56);
 
-  const pageNote = pageNumber ? (lang === 'en' ? ` (Page ${pageNumber})` : `（${pageNumber}ページ目）`) : '';
+  const pageNote = matchedPage
+    ? lang === 'en'
+      ? ` (Page ${matchedPage})`
+      : `（${matchedPage}ページ目${matchedLabel ? `・${matchedLabel}` : ''}）`
+    : '';
   const ocrExplanation =
     totalAmount > 0
       ? lang === 'en'
@@ -601,8 +750,10 @@ function parseSingleReceiptFromLines(
 
 /**
  * Extracts journal entry drafts from Japanese receipt / single- or multi-page PDF OCR text (Android ML Kit).
- * - Multi-page receipt bundles: creates 1 draft per receipt page
  * - Multi-page card/bank statement PDFs: extracts all dated transaction rows across all scanned pages
+ * - Multi-page single invoice/notice PDFs (e.g., 3-page invoice where total is on page 3): merges all pages
+ *   and analyzes full document context so page 1 vendor/date + page 3 total are accurately combined
+ * - Multi-page receipt bundles (each page is an independent receipt with its own total): creates 1 draft per page
  * - Always returns at least 1 editable draft so FileReviewModal opens immediately with zero dead ends.
  */
 export function parseOcrTextToJournalDrafts(
@@ -620,13 +771,9 @@ export function parseOcrTextToJournalDrafts(
     todayStr
   );
 
-  // Multi-page PDF handling (bundled receipts/invoices OR multi-page bank/card statements)
+  // Multi-page PDF handling
   if (isPdf && pages && pages.length > 1) {
-    const multiDrafts: ParsedFileEntryDraft[] = [];
-    const seenSinglePageKeys = new Set<string>();
-
-    // First pass: see if this PDF is predominantly a multi-page statement (e.g. card/bank PDF)
-    const perPageStatementRows = pages.map((page) => {
+    const perPageInfo = pages.map((page) => {
       const normPageText = normalizeFullWidth(page.text || '');
       const pageLines = (page.lines && page.lines.length > 0 ? page.lines : normPageText.split(/\r?\n/))
         .map((l) => normalizeFullWidth(l).trim())
@@ -641,24 +788,69 @@ export function parseOcrTextToJournalDrafts(
       };
     });
 
-    const isStatementPdf = perPageStatementRows.some((p) => p.statementRows.length >= 2);
+    // Pattern A: Multi-page card/bank statement PDF (2+ dated transaction rows on any page, or 3+ total across pages)
+    const totalStatementRows = perPageInfo.reduce((sum, p) => sum + p.statementRows.length, 0);
+    const isStatementPdf = perPageInfo.some((p) => p.statementRows.length >= 2) || totalStatementRows >= 3;
 
-    for (const info of perPageStatementRows) {
+    if (isStatementPdf) {
+      const statementDrafts: ParsedFileEntryDraft[] = [];
+      for (const info of perPageInfo) {
+        if (statementDrafts.length >= MAX_OCR_DRAFTS) break;
+        for (const row of info.statementRows) {
+          if (statementDrafts.length >= MAX_OCR_DRAFTS) break;
+          statementDrafts.push(row);
+        }
+      }
+      if (statementDrafts.length > 0) {
+        return statementDrafts;
+      }
+    }
+
+    // Pattern B vs C: Distinguish "1 multi-page invoice/document (e.g. total on page 3)"
+    // from "bundled separate receipts (each page has its own explicit total)".
+    const explicitTotalRe =
+      /(合\s*計|税込合計|ご請求金額|御請求金額|請求金額|領収金額|お支払金額|お支払合計|今回ご請求|納付額|total)/i;
+    const continuationHintRe =
+      /(前ページ|次ページ|繰越|ページ\s*\d+\s*[/／]\s*\d+|\b\d+\s*[/／]\s*\d+\s*(?:頁|ページ)|page\s*\d+\s*of\s*\d+)/i;
+
+    const fullJoinedText = perPageInfo.map((p) => p.normPageText).join('\n');
+    const pagesWithExplicitTotal = perPageInfo.filter((p) =>
+      p.pageLines.some((l) => explicitTotalRe.test(l) && extractAmountsFromLine(l, false).length > 0)
+    );
+
+    const looksLikeSingleMultiPageDoc =
+      continuationHintRe.test(fullJoinedText) ||
+      pagesWithExplicitTotal.length <= 1;
+
+    if (looksLikeSingleMultiPageDoc) {
+      // Combine all pages while tracking which page each line came from so 3P totals & 1P vendor/date work together
+      const combinedLines: string[] = [];
+      const linePageNumbers: number[] = [];
+      for (const info of perPageInfo) {
+        for (const l of info.pageLines) {
+          combinedLines.push(l);
+          linePageNumbers.push(info.page.pageNumber);
+        }
+      }
+      const unifiedDraft = parseSingleReceiptFromLines(
+        fullJoinedText,
+        combinedLines,
+        fileName,
+        docFallbackDate,
+        lang,
+        true,
+        undefined,
+        linePageNumbers
+      );
+      return [unifiedDraft];
+    }
+
+    // Pattern C: Bundled receipts/invoices (multiple pages each having their own total)
+    const multiDrafts: ParsedFileEntryDraft[] = [];
+    const seenSinglePageKeys = new Set<string>();
+    for (const info of perPageInfo) {
       if (multiDrafts.length >= MAX_OCR_DRAFTS) break;
       if (info.pageLines.length === 0) continue;
-
-      if (info.statementRows.length >= 2 || (isStatementPdf && info.statementRows.length >= 1)) {
-        for (const row of info.statementRows) {
-          if (multiDrafts.length >= MAX_OCR_DRAFTS) break;
-          multiDrafts.push(row);
-        }
-        continue;
-      }
-
-      // If this is a statement PDF and a page only has cover/footer summary with 0 rows, skip it
-      if (isStatementPdf) continue;
-
-      // Otherwise treat page as an individual receipt/invoice page
       const draft = parseSingleReceiptFromLines(
         info.normPageText,
         info.pageLines,
