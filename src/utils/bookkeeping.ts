@@ -769,8 +769,9 @@ export function exportToExcelWorkbook(
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
   void import('./zipBackup').then(({ downloadOrShareBlob }) =>
-    downloadOrShareBlob(blob, fileName, fileName).catch(() => {
-      // Fallback to SheetJS direct download if share is cancelled/unavailable
+    downloadOrShareBlob(blob, fileName, fileName).catch((err) => {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      // Fallback to SheetJS direct download if share is unavailable
       XLSX.writeFile(wb, fileName);
     })
   );
