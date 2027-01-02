@@ -27,6 +27,7 @@ import {
   Percent,
   CreditCard,
   Archive,
+  ExternalLink,
 } from 'lucide-react';
 import { AppTheme, ApportionmentRules, ResetBackupSnapshot, UserSettings } from '../types';
 import { playFeedback } from '../utils/soundEngine';
@@ -792,6 +793,40 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                     </div>
                     <ChevronRight className="w-5 h-5 text-[var(--app-text-muted)] shrink-0" />
                   </button>
+
+                  <a
+                    href="./lp.html"
+                    onClick={() => {
+                      playFeedback('tap');
+                      onClose();
+                    }}
+                    className="w-full flex items-center justify-between gap-3 px-4 py-3.5 min-h-[56px] text-left hover:bg-[var(--app-surface-muted)] tap-scale cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Globe className="w-5 h-5 text-[var(--app-accent)] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-base font-medium text-[var(--app-text)]">
+                          {lang === 'en'
+                            ? 'Official Website (KAKUTEI)'
+                            : lang === 'ko'
+                              ? '공식 홈페이지 (KAKUTEI)'
+                              : lang === 'zh'
+                                ? '官方网站 (KAKUTEI)'
+                                : '公式HP・アプリ紹介'}
+                        </div>
+                        <div className="text-xs text-[var(--app-text-muted)]">
+                          {lang === 'en'
+                            ? 'Features, pricing, and interactive demo'
+                            : lang === 'ko'
+                              ? '주요 기능·요금·체험 페이지 보기'
+                              : lang === 'zh'
+                                ? '查看功能介绍、费用与互动演示'
+                                : '機能紹介・料金・体験ページを開く'}
+                        </div>
+                      </div>
+                    </div>
+                    <ExternalLink className="w-4 h-4 text-[var(--app-text-muted)] shrink-0" />
+                  </a>
                 </div>
               </section>
 

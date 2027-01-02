@@ -4216,6 +4216,23 @@ function AppContent({ userSettings, setUserSettings }: AppContentProps) {
             <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--app-footer-muted)' }}>
               <span>{t.footerCopyright}</span>
               <div className="flex flex-wrap items-center gap-2.5">
+                <a
+                  href="./lp.html"
+                  onClick={() => playFeedback('tap')}
+                  className="hover:underline cursor-pointer whitespace-nowrap inline-flex items-center gap-1 font-semibold"
+                >
+                  <span>
+                    {lang === 'en'
+                      ? 'Official HP'
+                      : lang === 'ko'
+                        ? '공식 HP'
+                        : lang === 'zh'
+                          ? '官方网站'
+                          : '公式HP'}
+                  </span>
+                  <ExternalLink className="w-3 h-3 shrink-0" />
+                </a>
+                <span>/</span>
                 <button type="button" onClick={() => { setLegalModalTab('terms'); setShowDisclaimerModal(true); }} className="hover:underline cursor-pointer whitespace-nowrap">
                   {t.legalTerms}
                 </button>
